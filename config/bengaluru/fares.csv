@@ -1,0 +1,4 @@
+route_code,from_stop_code,to_stop_code,amount_rupees
+335E,MAJESTIC,SILK,15
+335E,MAJESTIC,ECITY,25
+335E,SILK,ECITY,20

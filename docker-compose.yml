@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: thebus
+      POSTGRES_PASSWORD: thebus
+      POSTGRES_DB: thebus
+    ports:
+      - "5432:5432"
+    volumes:
+      - thebus_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thebus -d thebus"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  thebus_pg:

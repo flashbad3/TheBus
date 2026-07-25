@@ -1,0 +1,200 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.services.config_import import ConfigImportError, ConfigImportService
+from app.services.razorpay_client import RazorpayClient
+
+
+def test_import_seed(seeded: Session) -> None:
+    from app.models.bus import Bus
+    from app.models.fare import Fare
+
+    assert seeded.query(Bus).filter(Bus.bus_code == "DEMO001").one()
+    assert seeded.query(Fare).count() == 3
+
+
+def test_import_rejects_bad_fare(db_session: Session, tmp_path: Path) -> None:
+    for name, content in {
+        "stops.csv": "stop_code,name,lat,lng\nA,A,1,1\nB,B,2,2\n",
+        "routes.csv": "route_code,name\nR1,Route\n",
+        "route_stops.csv": "route_code,stop_code,sequence\nR1,A,1\nR1,B,2\n",
+        "buses.csv": "bus_code,route_code,active\nB1,R1,true\n",
+        "fares.csv": "route_code,from_stop_code,to_stop_code,amount_rupees\nR1,B,A,10\n",
+    }.items():
+        (tmp_path / name).write_text(content, encoding="utf-8")
+    with pytest.raises(ConfigImportError):
+        ConfigImportService(db_session).import_dir(tmp_path)
+
+
+def test_bus_context(client: TestClient, seeded: Session) -> None:
+    resp = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9177, "lng": 77.6238})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["bus_code"] == "DEMO001"
+    assert data["boarding_stop"]["code"] == "SILK"
+    assert len(data["destinations"]) == 1
+    assert data["destinations"][0]["amount_paise"] == 2000
+
+
+def test_bus_context_unknown(client: TestClient, seeded: Session) -> None:
+    assert client.get("/api/v1/buses/NOPE/context").status_code == 404
+
+
+def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
+    ctx = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9767, "lng": 77.5713}).json()
+    from_id = ctx["boarding_stop"]["id"]
+    to_id = ctx["destinations"][-1]["stop"]["id"]
+    create = client.post(
+        "/api/v1/journeys",
+        json={"bus_code": "DEMO001", "from_stop_id": from_id, "to_stop_id": to_id},
+    )
+    assert create.status_code == 200
+    body = create.json()
+    assert body["amount_paise"] == 2500
+    order_id = body["order_id"]
+    journey_id = body["journey_id"]
+    payment_id = "pay_test_1"
+    sig = RazorpayClient.mock_signature(order_id, payment_id)
+    confirm = client.post(
+        "/api/v1/payments/confirm",
+        json={
+            "journey_id": journey_id,
+            "razorpay_order_id": order_id,
+            "razorpay_payment_id": payment_id,
+            "razorpay_signature": sig,
+        },
+    )
+    assert confirm.status_code == 200
+    ticket = confirm.json()
+    assert ticket["total_amount_paise"] == 2500
+    assert len(ticket["legs"]) == 1
+    assert "X-TheBus-Confirm-Ms" in confirm.headers
+
+    # idempotent
+    confirm2 = client.post(
+        "/api/v1/payments/confirm",
+        json={
+            "journey_id": journey_id,
+            "razorpay_order_id": order_id,
+            "razorpay_payment_id": payment_id,
+            "razorpay_signature": sig,
+        },
+    )
+    assert confirm2.status_code == 200
+    assert confirm2.json()["id"] == ticket["id"]
+
+    current = client.get("/api/v1/tickets", params={"scope": "current"})
+    assert current.status_code == 200
+    assert len(current.json()) == 1
+
+
+def test_bad_signature_rejected(client: TestClient, seeded: Session) -> None:
+    ctx = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9767, "lng": 77.5713}).json()
+    create = client.post(
+        "/api/v1/journeys",
+        json={
+            "bus_code": "DEMO001",
+            "from_stop_id": ctx["boarding_stop"]["id"],
+            "to_stop_id": ctx["destinations"][0]["stop"]["id"],
+        },
+    ).json()
+    bad = client.post(
+        "/api/v1/payments/confirm",
+        json={
+            "journey_id": create["journey_id"],
+            "razorpay_order_id": create["order_id"],
+            "razorpay_payment_id": "pay_x",
+            "razorpay_signature": "deadbeef",
+        },
+    )
+    assert bad.status_code == 400
+
+
+def test_webhook_issues_ticket(client: TestClient, seeded: Session) -> None:
+    import json
+
+    ctx = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9767, "lng": 77.5713}).json()
+    create = client.post(
+        "/api/v1/journeys",
+        json={
+            "bus_code": "DEMO001",
+            "from_stop_id": ctx["boarding_stop"]["id"],
+            "to_stop_id": ctx["destinations"][0]["stop"]["id"],
+        },
+    ).json()
+    payload = {
+        "event": "payment.captured",
+        "payload": {
+            "payment": {
+                "entity": {"id": "pay_wh_1", "order_id": create["order_id"]},
+            }
+        },
+    }
+    raw = json.dumps(payload).encode()
+    sig = RazorpayClient.mock_webhook_signature(raw)
+    resp = client.post(
+        "/api/v1/payments/webhook",
+        content=raw,
+        headers={"X-Razorpay-Signature": sig, "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] in {"issued", "ok"}
+
+
+def test_plan_and_multi_leg(client: TestClient, seeded: Session) -> None:
+    plan = client.post(
+        "/api/v1/journeys/plan",
+        json={
+            "origin": {"lat": 12.9767, "lng": 77.5713},
+            "destination": {"lat": 12.8452, "lng": 77.6600},
+        },
+    )
+    assert plan.status_code == 200
+    data = plan.json()
+    assert data["payable"] is True
+    assert any(l["leg_type"] == "WALK" for l in data["legs"])
+    assert data["total_amount_paise"] > 0
+
+    legs_in = []
+    for leg in data["legs"]:
+        legs_in.append(
+            {
+                "sequence": leg["sequence"],
+                "leg_type": leg["leg_type"],
+                "route_id": leg.get("route_id"),
+                "from_stop_id": leg["from_stop"].get("id"),
+                "to_stop_id": leg["to_stop"].get("id"),
+                "amount_paise": leg["amount_paise"],
+                "walk_meters": leg.get("walk_meters"),
+                "walk_seconds": leg.get("walk_seconds"),
+                "polyline": leg.get("polyline"),
+                "instructions": leg.get("instructions") or "",
+                "google_line_name": leg.get("google_line_name"),
+            }
+        )
+    create = client.post(
+        "/api/v1/journeys",
+        json={
+            "source": "plan",
+            "legs": legs_in,
+            "total_amount_paise": data["total_amount_paise"],
+        },
+    )
+    assert create.status_code == 200
+    order_id = create.json()["order_id"]
+    journey_id = create.json()["journey_id"]
+    payment_id = "pay_plan_1"
+    sig = RazorpayClient.mock_signature(order_id, payment_id)
+    ticket = client.post(
+        "/api/v1/payments/confirm",
+        json={
+            "journey_id": journey_id,
+            "razorpay_order_id": order_id,
+            "razorpay_payment_id": payment_id,
+            "razorpay_signature": sig,
+        },
+    ).json()
+    assert len(ticket["legs"]) >= 2
