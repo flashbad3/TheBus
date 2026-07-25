@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID as PyUUID, uuid4
 
 from sqlalchemy import Boolean, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
@@ -10,8 +10,8 @@ from app.core.db import Base
 class Payment(Base):
     __tablename__ = "payments"
 
-    id: Mapped[uuid4] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    journey_id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    journey_id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("journeys.id"), unique=True, nullable=False
     )
     razorpay_order_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)

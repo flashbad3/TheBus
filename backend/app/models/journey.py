@@ -1,5 +1,5 @@
 from datetime import datetime
-from uuid import uuid4
+from uuid import UUID as PyUUID, uuid4
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
@@ -11,14 +11,14 @@ from app.core.db import Base
 class Journey(Base):
     __tablename__ = "journeys"
 
-    id: Mapped[uuid4] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
     )
-    origin_stop_id: Mapped[uuid4 | None] = mapped_column(
+    origin_stop_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("stops.id"), nullable=True
     )
-    destination_stop_id: Mapped[uuid4 | None] = mapped_column(
+    destination_stop_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("stops.id"), nullable=True
     )
     total_amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -38,22 +38,22 @@ class Journey(Base):
 class JourneyLeg(Base):
     __tablename__ = "journey_legs"
 
-    id: Mapped[uuid4] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    journey_id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    journey_id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("journeys.id", ondelete="CASCADE"), nullable=False, index=True
     )
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     leg_type: Mapped[str] = mapped_column(String(16), nullable=False)
-    route_id: Mapped[uuid4 | None] = mapped_column(
+    route_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("routes.id"), nullable=True
     )
-    bus_id: Mapped[uuid4 | None] = mapped_column(
+    bus_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("buses.id"), nullable=True
     )
-    from_stop_id: Mapped[uuid4 | None] = mapped_column(
+    from_stop_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("stops.id"), nullable=True
     )
-    to_stop_id: Mapped[uuid4 | None] = mapped_column(
+    to_stop_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("stops.id"), nullable=True
     )
     amount_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

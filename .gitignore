@@ -7,6 +7,9 @@
 credentials.json
 secrets/
 
+# Local toolchains (not for GitHub)
+.tools/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -54,3 +57,6 @@ Thumbs.db
 *.bak
 coverage/
 htmlcov/
+web/dist/
+web/tsconfig.tsbuildinfo
+

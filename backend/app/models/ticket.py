@@ -1,5 +1,5 @@
 from datetime import datetime
-from uuid import uuid4
+from uuid import UUID as PyUUID, uuid4
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
@@ -11,8 +11,8 @@ from app.core.db import Base
 class Ticket(Base):
     __tablename__ = "tickets"
 
-    id: Mapped[uuid4] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    journey_id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    journey_id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("journeys.id"), unique=True, nullable=False
     )
     ticket_number: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)

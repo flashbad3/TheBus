@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID as PyUUID, uuid4
 
 from sqlalchemy import Boolean, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
@@ -10,7 +10,7 @@ from app.core.db import Base
 class Route(Base):
     __tablename__ = "routes"
 
-    id: Mapped[uuid4] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    id: Mapped[PyUUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -25,10 +25,10 @@ class RouteStop(Base):
     __tablename__ = "route_stops"
     __table_args__ = (UniqueConstraint("route_id", "stop_id", name="uq_route_stop"),)
 
-    route_id: Mapped[uuid4] = mapped_column(
+    route_id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("routes.id", ondelete="CASCADE"), primary_key=True
     )
-    stop_id: Mapped[uuid4] = mapped_column(
+    stop_id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("stops.id", ondelete="CASCADE"), primary_key=True
     )
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -40,6 +40,6 @@ class RouteStop(Base):
 class RouteAlias(Base):
     __tablename__ = "route_aliases"
 
-    id: Mapped[uuid4] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    id: Mapped[PyUUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     google_line_name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     route_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)

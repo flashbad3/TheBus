@@ -1,10 +1,15 @@
-# Web (Phase 2)
+# Web PWA (Phase 2)
 
-PWA placeholder. Implement after Phase 1 gate.
+Vite + React PWA. Same `/api/v1` as Android.
 
-- Same `/api/v1` as Android  
-- Plan page: Google Maps JS + `POST /journeys/plan`  
-- Razorpay Checkout.js → `/payments/confirm`  
-- Fast CDN shell; lazy-load map  
+```bash
+cd web
+npm install
+npm run dev
+```
 
-See [docs/03-lld-phase2.md](../docs/03-lld-phase2.md) and [docs/ado-user-stories.md](../docs/ado-user-stories.md) (US-P2-WEB-*).
+Set `VITE_API_BASE=http://127.0.0.1:8000/api/v1`.
+
+Routes: `/` booking, `/plan` (deep link `?from=lat,lng&to=lat,lng`), `/tickets`, `/ticket`.
+
+Prototype confirm uses mock HMAC (`replace_me`) matching local backend. Swap to Razorpay Checkout.js for live.

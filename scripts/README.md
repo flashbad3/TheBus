@@ -1,5 +1,9 @@
 # Scripts
 
-- `import_transit` — load `config/bengaluru` CSVs into Postgres (implement with US-P1-DB-03).
+```bash
+# from repo root, with PYTHONPATH including backend
+set PYTHONPATH=backend
+python scripts/import_transit.py --dir config/bengaluru
+```
 
-See [docs/07-transit-config.md](../docs/07-transit-config.md) and [SAMPLE-DATA.md](../config/bengaluru/SAMPLE-DATA.md).
+Loads Bengaluru CSVs into Postgres. See [docs/07-transit-config.md](../docs/07-transit-config.md).
