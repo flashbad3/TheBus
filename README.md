@@ -31,6 +31,8 @@ pytest -q
 
 See [docs/](docs/) — vision, HLD, LLD, API, ADO stories, [demo](docs/demo-phase1.md), [exit gate](docs/phase1-exit-gate.md).
 
+**New to the codebase?** Start here: [docs/LEARNING-GUIDE.md](docs/LEARNING-GUIDE.md) (what was built, FastAPI layers, Alembic, mock Razorpay, Android/Web, Bruno API testing).
+
 ## Stack
 
 - Android: Kotlin + Jetpack Compose (`android/`)
