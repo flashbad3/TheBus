@@ -30,10 +30,11 @@ a { color: var(--accent); }
 .card {
   background: var(--panel); border-radius: 12px; padding: 1rem; margin: 0.75rem 0;
 }
-input, button {
+input, button, select {
   font: inherit; padding: 0.65rem 0.85rem; border-radius: 8px; border: 1px solid #2d6a4f;
   background: #0f2920; color: var(--fg); width: 100%; margin: 0.35rem 0;
 }
+label { display: block; margin-top: 0.5rem; }
 button {
   background: var(--accent); border: none; color: #04140e; font-weight: 600; cursor: pointer;
 }
@@ -41,3 +42,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; border-bottom: 1px solid #1b4332; }
 .muted { color: var(--muted); font-size: 0.9rem; }
 .qr { word-break: break-all; font-family: ui-monospace, monospace; font-size: 0.75rem; }
+.ticket-qr {
+  display: block; margin: 0.75rem auto; background: #fff; padding: 0.5rem; border-radius: 8px;
+}

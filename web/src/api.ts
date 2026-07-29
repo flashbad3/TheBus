@@ -12,11 +12,56 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type StopBrief = {
+  id: string;
+  code: string;
+  name: string;
+  sequence?: number;
+};
+
+export type BusItem = {
+  bus_code: string;
+  route: { code: string; name: string };
+};
+
+export type BusStops = {
+  bus_code: string;
+  route: { code: string; name: string };
+  stops: StopBrief[];
+  config_version: number;
+};
+
 export type BusContext = {
   bus_code: string;
-  boarding_stop: { id: string; name: string; code: string };
-  destinations: { stop: { id: string; name: string }; amount_paise: number; amount_display: string }[];
+  boarding_stop: StopBrief;
+  destinations: { stop: StopBrief; amount_paise: number; amount_display: string }[];
+  route_stops: StopBrief[];
   route: { code: string; name: string };
+};
+
+export type CreateJourneyResult = {
+  journey_id: string;
+  order_id: string;
+  amount_paise: number;
+  razorpay_key_id: string;
+  status: string;
+  payment_mode: "mock" | "razorpay";
+};
+
+export type JourneyStatus = {
+  journey_id: string;
+  status: string;
+  amount_paise: number;
+  order_id?: string;
+  payment_status?: string;
+  ticket_id?: string;
+  ticket?: {
+    id: string;
+    ticket_number: string;
+    amount_display: string;
+    qr_payload: string;
+    status: string;
+  } | null;
 };
 
 export type Ticket = {
@@ -25,7 +70,13 @@ export type Ticket = {
   amount_display: string;
   qr_payload: string;
   status: string;
-  legs: { sequence: number; leg_type: string; from_stop?: { name?: string }; to_stop?: { name?: string }; amount_paise: number }[];
+  legs: {
+    sequence: number;
+    leg_type: string;
+    from_stop?: { name?: string };
+    to_stop?: { name?: string };
+    amount_paise: number;
+  }[];
 };
 
 export type Plan = {
@@ -49,34 +100,100 @@ export type Plan = {
 function mockSignature(orderId: string, paymentId: string): Promise<string> {
   const key = new TextEncoder().encode("replace_me");
   const data = new TextEncoder().encode(`${orderId}|${paymentId}`);
-  return crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+  return crypto.subtle
+    .importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
     .then((k) => crypto.subtle.sign("HMAC", k, data))
     .then((buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""));
 }
 
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
+
+function loadRazorpayScript(): Promise<void> {
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://checkout.razorpay.com/v1/checkout.js";
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Failed to load Razorpay Checkout"));
+    document.body.appendChild(s);
+  });
+}
+
+/** Open Checkout (UPI QR available inside). Resolves with payment ids on success. */
+export async function openRazorpayCheckout(opts: {
+  key: string;
+  orderId: string;
+  amountPaise: number;
+  name?: string;
+}): Promise<{ paymentId: string; orderId: string; signature: string }> {
+  await loadRazorpayScript();
+  if (!window.Razorpay) throw new Error("Razorpay not available");
+  return new Promise((resolve, reject) => {
+    const rzp = new window.Razorpay!({
+      key: opts.key,
+      amount: opts.amountPaise,
+      currency: "INR",
+      name: opts.name ?? "TheBus",
+      description: "Bus ticket",
+      order_id: opts.orderId,
+      handler: (response: {
+        razorpay_payment_id: string;
+        razorpay_order_id: string;
+        razorpay_signature: string;
+      }) => {
+        resolve({
+          paymentId: response.razorpay_payment_id,
+          orderId: response.razorpay_order_id,
+          signature: response.razorpay_signature,
+        });
+      },
+      modal: {
+        ondismiss: () => reject(new Error("Payment cancelled")),
+      },
+    });
+    rzp.open();
+  });
+}
+
+export function ticketQrImageUrl(payload: string, size = 220): string {
+  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(payload)}`;
+}
+
 export const api = {
-  busContext: (code: string, lat?: number, lng?: number) => {
+  listBuses: () => req<{ buses: BusItem[] }>("/buses"),
+  busStops: (code: string) => req<BusStops>(`/buses/${encodeURIComponent(code)}/stops`),
+  busContext: (code: string, opts?: { boardingStopId?: string; lat?: number; lng?: number }) => {
     const q = new URLSearchParams();
-    if (lat != null) q.set("lat", String(lat));
-    if (lng != null) q.set("lng", String(lng));
+    if (opts?.boardingStopId) q.set("boarding_stop_id", opts.boardingStopId);
+    if (opts?.lat != null) q.set("lat", String(opts.lat));
+    if (opts?.lng != null) q.set("lng", String(opts.lng));
     const qs = q.toString();
     return req<BusContext>(`/buses/${encodeURIComponent(code)}/context${qs ? `?${qs}` : ""}`);
   },
   createJourney: (body: { bus_code: string; from_stop_id: string; to_stop_id: string }) =>
-    req<{ journey_id: string; order_id: string; amount_paise: number }>("/journeys", {
+    req<CreateJourneyResult>("/journeys", {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  journeyStatus: (journeyId: string) => req<JourneyStatus>(`/journeys/${journeyId}`),
   createPlanJourney: (legs: unknown[], total_amount_paise: number) =>
-    req<{ journey_id: string; order_id: string }>("/journeys", {
+    req<CreateJourneyResult>("/journeys", {
       method: "POST",
       body: JSON.stringify({ source: "plan", legs, total_amount_paise }),
     }),
   plan: (origin: { lat: number; lng: number }, destination: { lat: number; lng: number }) =>
     req<Plan>("/journeys/plan", { method: "POST", body: JSON.stringify({ origin, destination }) }),
-  confirm: async (journey_id: string, order_id: string) => {
-    const payment_id = `pay_web_${Date.now()}`;
-    const signature = await mockSignature(order_id, payment_id);
+  confirm: async (
+    journey_id: string,
+    order_id: string,
+    payment?: { paymentId: string; signature: string },
+  ) => {
+    const payment_id = payment?.paymentId ?? `pay_web_${Date.now()}`;
+    const signature = payment?.signature ?? (await mockSignature(order_id, payment_id));
     return req<Ticket>("/payments/confirm", {
       method: "POST",
       body: JSON.stringify({

@@ -16,6 +16,10 @@ class RazorpayClient:
         self.settings = settings
         self._mock = settings.razorpay_key_secret in {"", "replace_me"}
 
+    @property
+    def is_mock(self) -> bool:
+        return self._mock
+
     def create_order(self, amount_paise: int, receipt: str) -> dict[str, Any]:
         if self._mock:
             return {

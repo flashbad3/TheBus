@@ -1,9 +1,12 @@
 package app.thebus.feature.ticket
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
@@ -18,10 +21,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier.modifier
+import androidx.compose.ui.Modifier.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import app.thebus.core.network.TheBusApi
 import app.thebus.core.network.TicketOut
+import qrcode.QRCode
 
 @Composable
 fun MyTicketsScreen(api: TheBusApi, onOpen: (TicketOut) -> Unit) {
@@ -71,6 +76,12 @@ fun MyTicketsScreen(api: TheBusApi, onOpen: (TicketOut) -> Unit) {
 
 @Composable
 fun TicketDetailScreen(ticket: TicketOut) {
+    val qrBitmap = remember(ticket.qrPayload) {
+        runCatching {
+            val png = QRCode.ofSquares().build(ticket.qrPayload).render().getBytes()
+            BitmapFactory.decodeByteArray(png, 0, png.size)
+        }.getOrNull()
+    }
     Column(
         Modifier.padding(16.dp).fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -78,7 +89,14 @@ fun TicketDetailScreen(ticket: TicketOut) {
         Text("Ticket", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
         Text(ticket.ticketNumber)
         Text(ticket.amountDisplay)
-        Text("QR: ${ticket.qrPayload.take(48)}…")
+        Text("Show this QR to the conductor")
+        qrBitmap?.let {
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = "Ticket QR",
+                modifier = Modifier.size(220.dp),
+            )
+        }
         Text("Legs")
         ticket.legs.forEach { leg ->
             Text(

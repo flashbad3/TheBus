@@ -99,8 +99,23 @@ There is no Docker call inside the Python routers. Switching to Neon is only an 
 |---------|-----|
 | `ECONNREFUSED 127.0.0.1:8000` | API not running — start `uvicorn` |
 | DB connection / SSL errors | Use `postgresql+psycopg://` and keep `?sslmode=require` |
-| Empty bus / 404 on `DEMO001` | Run `import_transit.py` again |
+| Empty bus / 404 on `DEMO001` | Re-import: `python scripts\import_transit.py --dir config\bengaluru` (expect 5 buses, ~10 stops). Booking: bus dropdown → From → To. |
 | Password has `@` or `#` | URL-encode special characters in the password |
+
+## After Neon works — open the web app
+
+```powershell
+# Terminal 1
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# Terminal 2
+cd c:\TheBus\web
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+**Web URL:** http://127.0.0.1:5173 · Full API catalog: [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §11 · [04-api-contract.md](04-api-contract.md)
 
 ## Optional later
 

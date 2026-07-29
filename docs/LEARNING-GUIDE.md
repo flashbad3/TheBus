@@ -9,7 +9,38 @@ This document is for you if you are new to Python / FastAPI. It explains:
 4. Alembic schema  
 5. Mock Razorpay  
 6. Android modules and Web PWA  
-7. How to run locally (**Neon + venv + load data + start API**) and **test every API in Bruno**
+7. How to run locally (**Neon + CSV import + restart server**) and **test every API in Bruno**  
+8. **Complete API catalog** (params, responses, owning Python files)  
+9. **Activate Razorpay** (test → live, pay QR → ticket QR)  
+
+### Open the web page (bookmark this)
+
+| What | URL |
+|------|-----|
+| **Web app (main UI)** | **http://127.0.0.1:5173** |
+| Same app via localhost | http://localhost:5173 |
+| API health check | http://127.0.0.1:8000/health |
+| Interactive API docs (Swagger) | http://127.0.0.1:8000/docs |
+
+There is **no username/password screen**. Opening the web URL is how you “log in” for the demo: the Web app calls the API, and the API auto-provisions a **`demo`** user when no Bearer token is sent. Optional: `POST /api/v1/auth/token` with `{ "phone": "demo" }` returns a JWT.
+
+**Commands to run before opening the website** (PowerShell, two terminals):
+
+```powershell
+# --- Terminal 1: API (must be running first) ---
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# --- Terminal 2: Web ---
+cd c:\TheBus\web
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+Then open **http://127.0.0.1:5173** in the browser.
+
+One-time setup (Neon, venv, Alembic, CSV import) is in **§9** below. Full API request/response + which `.py` file handles each call is in **§11** and [04-api-contract.md](04-api-contract.md).
 
 ---
 
@@ -194,8 +225,8 @@ HTTP endpoints. Thin: parse input → call service → return schema.
 | File | Paths |
 |------|-------|
 | `auth.py` | `POST /api/v1/auth/token` |
-| `buses.py` | `GET /api/v1/buses/{bus_code}/context` |
-| `journeys.py` | `POST /api/v1/journeys`, `POST /api/v1/journeys/plan` |
+| `buses.py` | `GET /api/v1/buses`, `GET .../buses/{code}/stops`, `GET .../context` |
+| `journeys.py` | `POST /api/v1/journeys`, `GET /api/v1/journeys/{id}`, `POST .../plan` |
 | `payments.py` | `POST /api/v1/payments/confirm`, `POST /api/v1/payments/webhook` |
 | `tickets.py` | `GET /api/v1/tickets`, `GET /api/v1/tickets/{id}` |
 | `admin.py` | `POST /api/v1/admin/config/import` |
@@ -250,7 +281,7 @@ Creates the web application object.
 ```python
 app.add_middleware(CORSMiddleware, ...)
 ```
-Allows the web app on `localhost:5173` to call the API (browsers block cross-origin otherwise).
+Allows the web app on `localhost:5173` **and** `127.0.0.1:5173` to call the API (browsers treat those as different origins — both must be in `CORS_ORIGINS`).
 
 ```python
 @app.get("/health")
@@ -433,18 +464,19 @@ Emulator API base URL default: `http://10.0.2.2:8000/api/v1/`
 | Vite + React | Fast frontend tooling |
 | `vite-plugin-pwa` | Service worker / installable shell |
 | `src/api.ts` | `fetch` wrappers + mock HMAC confirm |
-| `src/App.tsx` | Routes: `/`, `/plan`, `/tickets`, `/ticket` |
+| `src/App.tsx` | Routes: `/`, `/plan`, `/tickets`, `/ticket` — bus dropdown + From/To + pay |
 | Deep link | `/plan?from=lat,lng&to=lat,lng` |
 
-```bash
-cd web
+**Login / open URL:** http://127.0.0.1:5173 (API must already be on `:8000`).
+
+```powershell
+cd c:\TheBus\web
 npm install
-npm run dev
-# open http://localhost:5173
-# needs API running on :8000
+npm run dev -- --host 127.0.0.1 --port 5173
+# open http://127.0.0.1:5173
 ```
 
-Env override: `VITE_API_BASE=http://127.0.0.1:8000/api/v1`
+Env override: `$env:VITE_API_BASE="http://127.0.0.1:8000/api/v1"`
 
 ---
 
@@ -517,9 +549,9 @@ alembic upgrade head
 Expect: `Running upgrade -> 0001_initial`.  
 Re-run only after a **new/empty** Neon database or new migrations.
 
-### 9.5 Load demo data into Neon (CSV import)
+### 9.5 Load / refresh demo data into Neon (CSV import)
 
-Fills tables from `config\bengaluru\*.csv` (bus `DEMO001`, stops, fares):
+After editing files under `config\bengaluru\` (multi-bus demo: DEMO001–DEMO005, routes `335E` + `201A`), push them into Neon:
 
 ```powershell
 cd c:\TheBus
@@ -531,8 +563,12 @@ python scripts\import_transit.py --dir config\bengaluru
 Expect something like:
 
 ```text
-{'config_version': 1, 'row_counts': {'stops': 3, 'routes': 1, 'buses': 1, 'fares': 3, ...}}
+{'config_version': N, 'row_counts': {'stops': 10, 'routes': 2, 'route_stops': 15, 'buses': 5, 'fares': 55, 'route_aliases': 4}}
 ```
+
+Re-run anytime you change CSVs. Tables must already exist (`alembic upgrade head`).
+
+Prototype booking UI: **bus code dropdown → From → To** (no GPS). Lat/lng stay in the DB for future Maps.
 
 ### 9.6 Start the API server
 
@@ -548,6 +584,7 @@ Leave this window open. Ready when you see `Uvicorn running on http://127.0.0.1:
 |-------|-----|
 | Health | http://127.0.0.1:8000/health → `{"status":"ok"}` |
 | Swagger docs | http://127.0.0.1:8000/docs |
+| Route stops | http://127.0.0.1:8000/api/v1/buses/DEMO001/stops |
 
 ### 9.7 Daily shortcut (after one-time setup)
 
@@ -559,7 +596,43 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 Only re-run `alembic` / `import_transit` if you wiped Neon or changed CSVs.
 
-### 9.8 Automated tests (no Bruno / no Neon needed)
+### 9.8 Run the Web UI (open / “login” URL)
+
+API must already be on `:8000`.
+
+```powershell
+cd c:\TheBus\web
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+| Step | Action |
+|------|--------|
+| Open | **http://127.0.0.1:5173** (or http://localhost:5173) |
+| Auth | No password — demo user is auto-created by the API |
+| Book | Bus dropdown → From → To → Pay → ticket QR |
+
+Optional: `$env:VITE_API_BASE="http://127.0.0.1:8000/api/v1"` before `npm run dev`.
+
+If the bus list shows `Failed to fetch`, check CORS (`CORS_ORIGINS` must include both localhost and 127.0.0.1) and restart uvicorn — see §14.
+
+### 9.9 Run the Android UI
+
+API must be on `:8000`. Emulator reaches the host via `10.0.2.2`.
+
+```powershell
+cd c:\TheBus\android
+# First time: copy local.properties.example → local.properties (set sdk.dir)
+.\gradlew :app:installDebug
+# Or open the android/ folder in Android Studio → Run
+```
+
+- Emulator: `BuildConfig.API_BASE_URL` is already `http://10.0.2.2:8000/api/v1/`
+- Physical phone: change `API_BASE_URL` in `android/app/build.gradle.kts` to your PC’s LAN IP (e.g. `http://192.168.1.10:8000/api/v1/`) and ensure same Wi‑Fi
+
+Same flow as Web: bus code → From dropdown → To fare → mock pay.
+
+### 9.10 Automated tests (no Bruno / no Neon needed)
 
 ```powershell
 cd c:\TheBus\backend
@@ -569,9 +642,345 @@ pytest -q
 
 Tests use **in-memory SQLite** and mock Razorpay.
 
+### 9.11 Razorpay — mock vs real test-mode payments
+
+| Mode | When | What happens |
+|------|------|----------------|
+| **Mock (default)** | `RAZORPAY_KEY_SECRET=replace_me` in `.env` | Orders like `order_mock_…`; Web/Android compute HMAC locally; no Razorpay account needed |
+| **Razorpay Test** | Real `rzp_test_…` key id + secret in `.env` | Server creates real test orders; use Checkout.js / Android SDK; pay with Razorpay test cards/UPI |
+
+**Stay on mock** until From/To booking works. Then for gateway testing:
+
+1. Razorpay Dashboard → **Test mode** → API Keys → copy Key Id + Key Secret  
+2. Put in `.env` and `backend\.env`:
+
+```env
+RAZORPAY_KEY_ID=rzp_test_xxxxxxxx
+RAZORPAY_KEY_SECRET=your_test_secret_not_replace_me
+RAZORPAY_WEBHOOK_SECRET=whsec_optional_for_webhooks
+```
+
+3. Restart `uvicorn`  
+4. Wire Checkout (follow-up coding slice):
+   - **Web:** Razorpay Checkout.js with `order_id` + `razorpay_key_id` from `POST /journeys`, then `POST /payments/confirm` with the callback signature  
+   - **Android:** Razorpay Android SDK, same confirm call  
+5. Amount always comes from DB (`journey.total_amount_paise`), never from the client  
+6. Do **not** put live (`rzp_live_`) keys in the prototype
+
+Until Checkout is wired in your env, Bruno can still confirm with the mock HMAC helper from §10.
+
 ---
 
-## 10. Testing the API in Bruno (step by step)
+## 11. Complete API catalog (params, responses, Python owners)
+
+Base URL (local): `http://127.0.0.1:8000`  
+API prefix: `/api/v1` (except `GET /health`)  
+Auth: `Authorization: Bearer <jwt>` optional. If omitted, `get_current_user_id` in `backend/app/core/security.py` auto-provisions phone=`demo`.
+
+### Layer map (how a request is processed)
+
+```text
+HTTP → routers/*.py  →  services/*.py  →  repositories/*.py  →  Neon Postgres
+              ↑                    ↑
+         schemas/*.py         models/*.py
+```
+
+| Layer | Folder | Job |
+|-------|--------|-----|
+| Router | `backend/app/routers/` | Path, query/body validation, call service |
+| Schema | `backend/app/schemas/` | Request/response Pydantic shapes |
+| Service | `backend/app/services/` | Business logic (fares, pay, ticket) |
+| Repository | `backend/app/repositories/` | SQLAlchemy queries |
+| Settings | `backend/app/core/settings.py` | Env vars (`DATABASE_URL`, Razorpay, CORS) |
+| Entry | `backend/app/main.py` | Mounts routers + CORS |
+
+### Ops cheat sheet
+
+**Load / refresh CSVs into Neon**
+
+```powershell
+cd c:\TheBus
+.\backend\.venv\Scripts\activate
+$env:PYTHONPATH="c:\TheBus\backend"
+python scripts\import_transit.py --dir config\bengaluru
+```
+
+**Restart API server**
+
+```powershell
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+**Open web after API is up:** http://127.0.0.1:5173
+
+---
+
+### Endpoint index
+
+| Method | Path | Router file | Service (processing) | Schema |
+|--------|------|-------------|----------------------|--------|
+| GET | `/health` | `main.py` | inline | — |
+| POST | `/api/v1/auth/token` | `routers/auth.py` | `repositories/users.py` + `core/security.py` | inline in auth.py |
+| GET | `/api/v1/buses` | `routers/buses.py` | `services/transit.py` → `TransitService.list_buses` | `schemas/transit.py` |
+| GET | `/api/v1/buses/{bus_code}/stops` | `routers/buses.py` | `TransitService.bus_stops` | `schemas/transit.py` |
+| GET | `/api/v1/buses/{bus_code}/context` | `routers/buses.py` | `TransitService.bus_context` | `schemas/transit.py` |
+| POST | `/api/v1/journeys/plan` | `routers/journeys.py` | `services/planner.py` → `PlannerService.plan` | `schemas/planner.py` |
+| POST | `/api/v1/journeys` | `routers/journeys.py` | `services/journey.py` → `JourneyService` (+ `razorpay_client.py`) | `schemas/journey.py` |
+| GET | `/api/v1/journeys/{journey_id}` | `routers/journeys.py` | `JourneyService.get_status` | `schemas/journey.py` |
+| POST | `/api/v1/payments/confirm` | `routers/payments.py` | `PaymentService.confirm` | `schemas/journey.py` + `schemas/ticket.py` |
+| POST | `/api/v1/payments/webhook` | `routers/payments.py` | `PaymentService.handle_webhook` | raw JSON |
+| GET | `/api/v1/tickets` | `routers/tickets.py` | `TicketService.list_tickets` | `schemas/ticket.py` |
+| GET | `/api/v1/tickets/{ticket_id}` | `routers/tickets.py` | `TicketService.get_ticket` | `schemas/ticket.py` |
+| POST | `/api/v1/admin/config/import` | `routers/admin.py` | `services/config_import.py` → `ConfigImportService.import_dir` | inline |
+
+CLI import (same service, no HTTP): `scripts/import_transit.py` → `ConfigImportService`.
+
+---
+
+### 11.1 `GET /health`
+
+| | |
+|--|--|
+| **File** | `backend/app/main.py` → `health()` |
+| **Params** | none |
+| **Response** | `{ "status": "ok" }` |
+
+---
+
+### 11.2 `POST /api/v1/auth/token`
+
+| | |
+|--|--|
+| **Router** | `backend/app/routers/auth.py` → `issue_token` |
+| **Processing** | `UserRepository.get_or_create_by_phone` (`repositories/users.py`); JWT via `create_access_token` (`core/security.py`) |
+| **Body** | `{ "phone": "demo" }` (`phone` optional, default `"demo"`) |
+| **Response** | `{ "access_token": "<jwt>", "token_type": "bearer", "user_id": "<uuid>" }` |
+
+---
+
+### 11.3 `GET /api/v1/buses`
+
+Home **bus code dropdown**.
+
+| | |
+|--|--|
+| **Router** | `routers/buses.py` → `list_buses` |
+| **Processing** | `services/transit.py` → `TransitService.list_buses` · data via `repositories/transit.py` |
+| **Params** | none |
+| **Response** | |
+
+```json
+{
+  "buses": [
+    {
+      "bus_code": "DEMO001",
+      "route": { "code": "335E", "name": "Majestic - Electronic City" }
+    }
+  ]
+}
+```
+
+---
+
+### 11.4 `GET /api/v1/buses/{bus_code}/stops`
+
+**From-stop** picker (all stops on that bus’s route).
+
+| | |
+|--|--|
+| **Router** | `routers/buses.py` → `get_bus_stops` |
+| **Processing** | `TransitService.bus_stops` |
+| **Path** | `bus_code` e.g. `DEMO001` |
+| **Response** | `{ "bus_code", "route": { "code", "name" }, "stops": [ { "id", "code", "name", "sequence", "lat?", "lng?" } ], "config_version" }` |
+
+---
+
+### 11.5 `GET /api/v1/buses/{bus_code}/context`
+
+After **From** is chosen — returns boarding stop + payable **To** destinations.
+
+| | |
+|--|--|
+| **Router** | `routers/buses.py` → `get_bus_context` |
+| **Processing** | `TransitService.bus_context` (fares from DB) |
+| **Path** | `bus_code` |
+| **Query** | `boarding_stop_id` (UUID, preferred) · or `lat` + `lng` (optional GPS) |
+| **Response** | `{ "bus_code", "route", "boarding_stop", "destinations": [ { "stop", "amount_paise", "amount_display" } ], "route_stops": [...], "config_version", "distance_to_boarding_m?" }` |
+
+---
+
+### 11.6 `POST /api/v1/journeys/plan`
+
+Phase 2 multi-leg plan (mock Google steps locally if no API key).
+
+| | |
+|--|--|
+| **Router** | `routers/journeys.py` → `plan_journey` |
+| **Processing** | `services/planner.py` → `PlannerService.plan` (+ `GoogleRoutesClient` when key set) |
+| **Body** | `{ "origin": { "lat", "lng" }, "destination": { "lat", "lng" }, "departure_time?": "ISO-8601" }` |
+| **Response** | `{ "planner_engine", "legs": [...], "total_amount_paise", "amount_display", "payable" }` |
+
+---
+
+### 11.7 `POST /api/v1/journeys`
+
+Create journey + payment order (tap **To** / Pay).
+
+| | |
+|--|--|
+| **Router** | `routers/journeys.py` → `create_journey` |
+| **Processing** | `JourneyService.create_single_leg` or `create_from_plan` (`services/journey.py`); order via `services/razorpay_client.py` → `RazorpayClient` |
+| **Auth** | optional Bearer (else demo user) |
+| **Body (NFC / bus booking)** | `{ "source": "nfc", "bus_code": "DEMO001", "from_stop_id": "<uuid>", "to_stop_id": "<uuid>" }` |
+| **Body (plan)** | `{ "source": "plan", "legs": [ PlanLegIn… ], "total_amount_paise": 2500 }` |
+| **Response** | `{ "journey_id", "order_id", "amount_paise", "razorpay_key_id", "status", "payment_mode": "mock"|"razorpay" }` |
+
+---
+
+### 11.8 `GET /api/v1/journeys/{journey_id}`
+
+Poll after Checkout / pay QR / webhook.
+
+| | |
+|--|--|
+| **Router** | `routers/journeys.py` → `get_journey_status` |
+| **Processing** | `JourneyService.get_status` |
+| **Path** | `journey_id` (UUID) |
+| **Response** | `{ "journey_id", "status", "amount_paise", "order_id?", "payment_status?", "ticket_id?", "ticket?": { "id", "ticket_number", "amount_display", "qr_payload", "status" } }` |
+
+---
+
+### 11.9 `POST /api/v1/payments/confirm`
+
+Verify signature and **issue ticket** (happy path).
+
+| | |
+|--|--|
+| **Router** | `routers/payments.py` → `confirm_payment` |
+| **Processing** | `PaymentService.confirm` (`services/journey.py`) + HMAC/Razorpay verify in `razorpay_client.py` |
+| **Body** | `{ "journey_id", "razorpay_order_id", "razorpay_payment_id", "razorpay_signature" }` |
+| **Response** | Full ticket (`schemas/ticket.py` → `TicketOut`): `id`, `journey_id`, `ticket_number`, `total_amount_paise`, `amount_display`, `qr_payload`, `status`, `booked_at`, `valid_until`, `legs[]` |
+| **Header out** | `X-TheBus-Confirm-Ms` (latency) |
+
+---
+
+### 11.10 `POST /api/v1/payments/webhook`
+
+Razorpay backup when confirm never runs.
+
+| | |
+|--|--|
+| **Router** | `routers/payments.py` → `payment_webhook` |
+| **Processing** | `PaymentService.handle_webhook` |
+| **Headers** | `X-Razorpay-Signature` |
+| **Body** | Raw Razorpay JSON (`payment.captured`, …) |
+| **Response** | `{ "status": "issued" | "ok" | … }` |
+
+---
+
+### 11.11 `GET /api/v1/tickets?scope=`
+
+| | |
+|--|--|
+| **Router** | `routers/tickets.py` → `list_tickets` |
+| **Processing** | `TicketService.list_tickets` |
+| **Query** | `scope=current` \| `scope=past` (**required**) |
+| **Response** | `TicketOut[]` |
+
+---
+
+### 11.12 `GET /api/v1/tickets/{ticket_id}`
+
+| | |
+|--|--|
+| **Router** | `routers/tickets.py` → `get_ticket` |
+| **Processing** | `TicketService.get_ticket` |
+| **Response** | one `TicketOut` |
+
+---
+
+### 11.13 `POST /api/v1/admin/config/import`
+
+| | |
+|--|--|
+| **Router** | `routers/admin.py` → `import_config` |
+| **Processing** | `ConfigImportService.import_dir` (`services/config_import.py`) |
+| **Header** | `X-Admin-Key: <ADMIN_API_KEY>` (default `dev-admin-key`) |
+| **Body** | `{ "directory": "config/bengaluru" }` |
+| **Response** | `{ "config_version", "row_counts": { "stops", "routes", … } }` |
+
+---
+
+### Happy path (UI ↔ API)
+
+1. `GET /buses` → customer picks **bus code** (DEMO001…DEMO005)  
+2. `GET /buses/{code}/stops` → pick **From**  
+3. `GET /buses/{code}/context?boarding_stop_id=` → pick **To** (fare)  
+4. `POST /journeys` → if `payment_mode=razorpay`, open Checkout (**UPI QR**); if `mock`, client HMAC + confirm  
+5. `POST /payments/confirm` (or webhook) → ticket issued  
+6. Show **ticket QR** from `qr_payload` (optional poll `GET /journeys/{id}`)
+
+### Sample buses after import
+
+| Code | Route |
+|------|-------|
+| DEMO001–DEMO003 | 335E Majestic → Electronic City (10 stops) |
+| DEMO004–DEMO005 | 201A Majestic → Silk Board Express (5 stops) |
+
+Same detail (copy-paste for clients): [04-api-contract.md](04-api-contract.md).
+
+---
+
+## 12. Activate Razorpay payment gateway (test → live)
+
+### Flow
+
+```text
+Create journey → Razorpay Checkout (pay QR / UPI / card)
+  → success signature OR webhook payment.captured
+  → POST confirm / webhook handler issues ticket
+  → UI shows ticket QR
+```
+
+### A) Test mode (do this first — no real money)
+
+1. Create account at https://razorpay.com → Dashboard  
+2. Ensure **Test Mode** is ON → **API Keys** → Generate Key Id + Key Secret  
+3. Put in `c:\TheBus\.env` **and** `c:\TheBus\backend\.env`:
+
+```env
+RAZORPAY_KEY_ID=rzp_test_xxxxxxxx
+RAZORPAY_KEY_SECRET=your_test_secret_not_replace_me
+RAZORPAY_WEBHOOK_SECRET=replace_me
+```
+
+4. Restart uvicorn (§11 ops)  
+5. Web: pay → Checkout opens (scan UPI QR or use [test cards](https://razorpay.com/docs/payments/payments/test-card-upi-details/)) → confirm → **ticket QR**  
+6. Android: same with Razorpay Checkout SDK when `payment_mode=razorpay`  
+
+If `RAZORPAY_KEY_SECRET=replace_me`, app stays on **mock** (no Checkout).
+
+### B) Live mode (money to your bank account)
+
+1. Complete Razorpay **KYC / activation** (business details, PAN, bank account)  
+2. Wait until **Live** is approved  
+3. Dashboard → **Live Mode** → create Live API keys (`rzp_live_…`)  
+4. Replace env keys (never commit `.env`)  
+5. Expose API on **public HTTPS** (deploy or ngrok)  
+6. Razorpay Webhooks → URL `https://YOUR_HOST/api/v1/payments/webhook` · event `payment.captured` · copy webhook secret → `RAZORPAY_WEBHOOK_SECRET`  
+7. Restart server · settlements go to the bank account linked in Razorpay  
+
+### C) Rules
+
+- Amount always from DB (`journey.total_amount_paise`)  
+- Never put Key Secret in Web/Android  
+- Ticket QR ≠ payment QR: payment QR is Checkout; ticket QR is issued after confirm  
+
+---
+
+## 13. Testing the API in Bruno (step by step)
 
 [Bruno](https://www.usebruno.com/) is like Postman: you send HTTP requests and inspect JSON.
 
@@ -582,10 +991,13 @@ Tests use **in-memory SQLite** and mock Razorpay.
 | # | Method | URL | Expect |
 |---|--------|-----|--------|
 | 0 | GET | `http://127.0.0.1:8000/health` | `{"status":"ok"}` |
-| 1 | GET | `http://127.0.0.1:8000/api/v1/buses/DEMO001/context?lat=12.9767&lng=77.5713` | boarding + destinations from Neon |
-| 2 | POST | `http://127.0.0.1:8000/api/v1/journeys` | journey + Razorpay order (mock) |
-| 3 | POST | `http://127.0.0.1:8000/api/v1/payments/confirm` | ticket issued |
-| 4 | GET | `http://127.0.0.1:8000/api/v1/tickets?scope=current` | current tickets |
+| 1 | GET | `http://127.0.0.1:8000/api/v1/buses` | DEMO001…DEMO005 dropdown list |
+| 2 | GET | `http://127.0.0.1:8000/api/v1/buses/DEMO001/stops` | From stops |
+| 3 | GET | `http://127.0.0.1:8000/api/v1/buses/DEMO001/context?boarding_stop_id=<from-uuid>` | destinations + fares |
+| 4 | POST | `http://127.0.0.1:8000/api/v1/journeys` | journey + order + `payment_mode` |
+| 5 | GET | `http://127.0.0.1:8000/api/v1/journeys/<id>` | poll until ticket |
+| 6 | POST | `http://127.0.0.1:8000/api/v1/payments/confirm` | ticket + QR payload |
+| 7 | GET | `http://127.0.0.1:8000/api/v1/tickets?scope=current` | current tickets |
 
 If you see `connect ECONNREFUSED 127.0.0.1:8000` → start uvicorn (§9.6). That is not a Neon or Auth problem.
 
@@ -614,12 +1026,22 @@ If you see `connect ECONNREFUSED 127.0.0.1:8000` → start uvicorn (§9.6). That
 
 Expect: `200` and `{"status":"ok"}`.
 
-### 10.3 Request 1 — Bus context (reads Neon)
+### 10.3 Request 1 — List route stops (From picker)
 
 | Field | Value |
 |-------|-------|
 | Method | GET |
-| URL | `{{baseUrl}}/api/v1/buses/{{busCode}}/context?lat=12.9767&lng=77.5713` |
+| URL | `{{baseUrl}}/api/v1/buses/{{busCode}}/stops` |
+| Auth | No Auth |
+
+Expect 10 stops. Copy a stop `id` → `fromStopId`.
+
+### 10.3b Request 1b — Bus context for chosen From
+
+| Field | Value |
+|-------|-------|
+| Method | GET |
+| URL | `{{baseUrl}}/api/v1/buses/{{busCode}}/context?boarding_stop_id={{fromStopId}}` |
 | Auth | No Auth |
 
 Expect JSON like:
@@ -628,19 +1050,19 @@ Expect JSON like:
 {
   "bus_code": "DEMO001",
   "boarding_stop": { "id": "...", "code": "MAJESTIC", "name": "..." },
+  "route_stops": [ /* all 10 */ ],
   "destinations": [
-    { "stop": { "id": "...", "code": "SILK" }, "amount_paise": 1500, "amount_display": "₹15" },
-    { "stop": { "id": "...", "code": "ECITY" }, "amount_paise": 2500, "amount_display": "₹25" }
+    { "stop": { "id": "...", "code": "SILK" }, "amount_paise": 2200, "amount_display": "₹22" },
+    { "stop": { "id": "...", "code": "ECITY" }, "amount_paise": 4000, "amount_display": "₹40" }
   ]
 }
 ```
 
 **Copy:**
 
-- `boarding_stop.id` → `fromStopId`
-- last destination `stop.id` → `toStopId` (Electronic City = ₹25)
+- last destination `stop.id` → `toStopId` (Electronic City)
 
-This proves: **Bruno → FastAPI → Neon** is working.
+This proves: **Bruno → FastAPI → Neon** with From/To (no GPS).
 
 ### 10.4 Request 2 — Create journey (starts payment)
 
@@ -780,12 +1202,12 @@ TheBus Local/
 
 ---
 
-## 11. Seed data cheat sheet
+## 14. Seed data cheat sheet
 
-Bus code for demos: **`DEMO001`** (route **335E**).
+Bus codes for demos: **`DEMO001`–`DEMO005`**. Primary: **`DEMO001`** (route **335E**).
 
-| From | To | Fare |
-|------|----|------|
+| From | To | Fare (example) |
+|------|----|----------------|
 | Majestic | Silk Board | ₹15 |
 | Majestic | Electronic City | ₹25 |
 | Silk Board | Electronic City | ₹20 |
@@ -793,9 +1215,11 @@ Bus code for demos: **`DEMO001`** (route **335E**).
 GPS near Majestic: `lat=12.9767`, `lng=77.5713`  
 GPS near Silk Board: `lat=12.9177`, `lng=77.6238`
 
+More rows: `config/bengaluru/SAMPLE-DATA.md`.
+
 ---
 
-## 12. Mental model — one journey, one payment, one ticket
+## 15. Mental model — one journey, one payment, one ticket
 
 ```text
 Journey
@@ -810,33 +1234,36 @@ That is why ticket responses always include `legs[]` even when length is 1.
 
 ---
 
-## 13. Where to read next in this repo
+## 16. Where to read next in this repo
 
 | Doc | Topic |
 |-----|-------|
 | [01-vision-and-scope.md](01-vision-and-scope.md) | Product principles |
 | [03-lld-phase1.md](03-lld-phase1.md) | Schema + NFC + payment LLD |
 | [03-lld-phase2.md](03-lld-phase2.md) | Google plan + multi-leg |
-| [04-api-contract.md](04-api-contract.md) | Endpoint list |
+| [04-api-contract.md](04-api-contract.md) | **Full API params / responses / Python owners** |
 | [05-security-payments.md](05-security-payments.md) | Payment security |
-| [demo-phase1.md](demo-phase1.md) | Manual demo script |
+| [NEON-SETUP.md](NEON-SETUP.md) | Neon `DATABASE_URL` |
+| [demo-phase1.md](demo-phase1.md) | Manual demo + web URL |
 | [ado-user-stories.md](ado-user-stories.md) | Day-by-day user stories |
+| [../web/README.md](../web/README.md) | Web open URL + run commands |
 
 ---
 
-## 14. Common beginner mistakes
+## 17. Common beginner mistakes
 
 | Mistake | Fix |
 |---------|-----|
 | API 500 / DB connection error | Check `DATABASE_URL` in `.env` (Neon URL + `postgresql+psycopg://` + `sslmode=require`); see [NEON-SETUP.md](NEON-SETUP.md) |
-| Empty destinations | Run CSV import; use bus `DEMO001` |
+| Empty destinations / empty bus dropdown | Run CSV import; use `DEMO001`…`DEMO005`; restart API |
 | Confirm 400 bad signature | Recompute HMAC with exact `order_id` and `payment_id` and key `replace_me` |
-| Web blocked by CORS | API must allow `http://localhost:5173` (already in `.env.example`) |
+| Web blocked by CORS / `Failed to fetch` | Allow both `http://localhost:5173` **and** `http://127.0.0.1:5173` in `CORS_ORIGINS` (browsers treat them as different origins). Restart uvicorn after changing `.env`. |
 | Android cannot reach API | Use `10.0.2.2` on emulator, not `127.0.0.1` |
 | Editing models but DB unchanged | Run a new Alembic migration / `alembic upgrade head` |
+| Opened web but blank / fetch errors | Start API on `:8000` **before** Vite; use http://127.0.0.1:5173 |
 
 ---
 
-## 15. One-sentence recap
+## 18. One-sentence recap
 
-The agent built a **local FastAPI ticketing backend** (configurable fares, mock payments, journey-ready schema), plus **Android** and **Web** clients that call the same `/api/v1` — and you can walk the full pay→ticket path in **Bruno** using bus `DEMO001` and the mock HMAC signature.
+The agent built a **local FastAPI ticketing backend** (multi-bus CSVs, mock/real Razorpay, journey poll), plus **Android** and **Web** clients that call the same `/api/v1` — open **http://127.0.0.1:5173** after starting uvicorn, and walk pay→ticket in the UI or Bruno.

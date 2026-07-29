@@ -16,7 +16,13 @@ from app.models.payment import Payment
 from app.models.ticket import Ticket
 from app.repositories.journeys import JourneyRepository, PaymentRepository, TicketRepository
 from app.repositories.transit import TransitRepository
-from app.schemas.journey import CreateJourneyRequest, CreateJourneyResponse, PlanLegIn
+from app.schemas.journey import (
+    CreateJourneyRequest,
+    CreateJourneyResponse,
+    JourneyStatusResponse,
+    PlanLegIn,
+    TicketOutLite,
+)
 from app.schemas.ticket import TicketOut, leg_to_out
 from app.services.razorpay_client import RazorpayClient
 
@@ -75,12 +81,14 @@ class JourneyService:
             )
         )
         self.db.commit()
+        mode = "mock" if self.razorpay.is_mock else "razorpay"
         return CreateJourneyResponse(
             journey_id=journey.id,
             order_id=order["id"],
             amount_paise=fare.amount_paise,
             razorpay_key_id=self.settings.razorpay_key_id,
             status=JourneyStatus.PENDING_PAYMENT.value,
+            payment_mode=mode,
         )
 
     def create_from_plan(
@@ -125,12 +133,39 @@ class JourneyService:
             )
         )
         self.db.commit()
+        mode = "mock" if self.razorpay.is_mock else "razorpay"
         return CreateJourneyResponse(
             journey_id=journey.id,
             order_id=order["id"],
             amount_paise=total_amount_paise,
             razorpay_key_id=self.settings.razorpay_key_id,
             status=JourneyStatus.PENDING_PAYMENT.value,
+            payment_mode=mode,
+        )
+
+    def get_status(self, user_id: UUID, journey_id: UUID) -> JourneyStatusResponse:
+        journey = self.journeys.get(journey_id)
+        if not journey or journey.user_id != user_id:
+            raise HTTPException(status_code=404, detail="Journey not found")
+        payment = journey.payment
+        ticket = journey.ticket
+        ticket_lite = None
+        if ticket:
+            ticket_lite = TicketOutLite(
+                id=ticket.id,
+                ticket_number=ticket.ticket_number,
+                amount_display=f"₹{ticket.total_amount_paise / 100:.0f}",
+                qr_payload=ticket.qr_payload,
+                status=ticket.status,
+            )
+        return JourneyStatusResponse(
+            journey_id=journey.id,
+            status=journey.status,
+            amount_paise=journey.total_amount_paise,
+            order_id=payment.razorpay_order_id if payment else None,
+            payment_status=payment.status if payment else None,
+            ticket_id=ticket.id if ticket else None,
+            ticket=ticket_lite,
         )
 
 

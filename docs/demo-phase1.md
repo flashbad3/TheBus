@@ -1,29 +1,60 @@
 # Demo script — Phase 1 happy path (local)
 
+## Web login URL
+
+| | |
+|--|--|
+| **Open the app** | **http://127.0.0.1:5173** |
+| Alternate | http://localhost:5173 |
+| API health | http://127.0.0.1:8000/health |
+| Swagger | http://127.0.0.1:8000/docs |
+
+No password — demo user is auto-provisioned by the API.
+
+## Commands before opening the website
+
+```powershell
+# (One-time if needed) Neon .env, venv, alembic, CSV — see LEARNING-GUIDE §9
+
+# Terminal 1 — API
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# Terminal 2 — Web
+cd c:\TheBus\web
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+Refresh CSV seed (when config changes):
+
+```powershell
+cd c:\TheBus
+.\backend\.venv\Scripts\activate
+$env:PYTHONPATH="c:\TheBus\backend"
+python scripts\import_transit.py --dir config\bengaluru
+```
+
 ## Prerequisites
 
-1. `Create Neon DB` / set `DATABASE_URL` in `.env` (see [NEON-SETUP.md](NEON-SETUP.md); Docker compose is commented out)
-2. Backend venv + `alembic upgrade head`
-3. `python -m scripts.import_transit --dir config/bengaluru`
-4. `uvicorn app.main:app --reload` from `backend/`
-5. Android app pointed at `http://10.0.2.2:8000` (emulator) or LAN IP
+1. Neon `DATABASE_URL` in `.env` ([NEON-SETUP.md](NEON-SETUP.md))
+2. Seed imported (5 buses, 2 routes) via `scripts/import_transit.py`
+3. API + Web running (commands above)
+4. Optional: Android emulator
 
-## Steps
+## Steps (Web or Android)
 
 | Step | Action | Expect |
 |------|--------|--------|
-| 1 | Open app → Home | Enter bus code / NFC |
-| 2 | Enter `DEMO001` | Stops + fares for 335E |
-| 3 | Pick destination (e.g. Electronic City ₹25) | Confirm screen |
-| 4 | Pay (Razorpay test / mock) | Issuing ≤ 2s |
-| 5 | Ticket screen | QR + from/to + amount |
-| 6 | My Tickets → Current | Same ticket listed |
+| 1 | Open http://127.0.0.1:5173 | Home with **bus code dropdown** (DEMO001…DEMO005) |
+| 2 | Select bus → Load route | From dropdown |
+| 3 | Pick From | To list with fares |
+| 4 | Tap To fare | Mock pay **or** Razorpay Checkout / UPI QR |
+| 5 | After payment success | Ticket screen with **ticket QR** |
+| 6 | My Tickets → Current | Same ticket |
 
-## API-only smoke (no Android)
+## API smoke (Bruno)
 
-```bash
-curl -s "http://127.0.0.1:8000/api/v1/buses/DEMO001/context?lat=12.9767&lng=77.5713"
-# POST /journeys → POST /payments/confirm with mock signature
-```
-
-Mock signature (when `RAZORPAY_KEY_SECRET=replace_me`): HMAC-SHA256 of `order_id|payment_id` with key `replace_me`.
+See LEARNING-GUIDE §11–§13 and [04-api-contract.md](04-api-contract.md):  
+`GET /buses` → stops → context → journeys → confirm.

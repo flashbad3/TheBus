@@ -16,6 +16,7 @@ class CreateJourneyResponse(BaseModel):
     amount_paise: int
     razorpay_key_id: str
     status: str
+    payment_mode: str = "mock"  # mock | razorpay
 
 
 class PlanLegIn(BaseModel):
@@ -43,3 +44,21 @@ class ConfirmPaymentRequest(BaseModel):
     razorpay_order_id: str
     razorpay_payment_id: str
     razorpay_signature: str
+
+
+class TicketOutLite(BaseModel):
+    id: UUID
+    ticket_number: str
+    amount_display: str
+    qr_payload: str
+    status: str
+
+
+class JourneyStatusResponse(BaseModel):
+    journey_id: UUID
+    status: str
+    amount_paise: int
+    order_id: str | None = None
+    payment_status: str | None = None
+    ticket_id: UUID | None = None
+    ticket: TicketOutLite | None = None

@@ -10,6 +10,7 @@ from app.core.settings import Settings, get_settings
 from app.schemas.journey import (
     CreateJourneyRequest,
     CreateJourneyResponse,
+    JourneyStatusResponse,
     PlanLegIn,
 )
 from app.schemas.planner import PlanJourneyRequest, PlanJourneyResponse
@@ -45,6 +46,17 @@ def plan_journey(
     settings: Settings = Depends(get_settings),
 ) -> PlanJourneyResponse:
     return PlannerService(db, settings).plan(body)
+
+
+@router.get("/{journey_id}", response_model=JourneyStatusResponse)
+def get_journey_status(
+    journey_id: UUID,
+    user_id: UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> JourneyStatusResponse:
+    """Poll after pay QR / Checkout — returns ticket when issued."""
+    return JourneyService(db, settings).get_status(user_id, journey_id)
 
 
 @router.post("", response_model=CreateJourneyResponse)

@@ -1,15 +1,40 @@
-# Web PWA (Phase 2)
+# Web PWA
 
-Vite + React PWA. Same `/api/v1` as Android.
+Vite + React. Same `/api/v1` as Android.
 
-```bash
-cd web
+## Open / “login” URL
+
+| | |
+|--|--|
+| **Web app** | **http://127.0.0.1:5173** |
+| Alternate | http://localhost:5173 |
+| API (required first) | http://127.0.0.1:8000/health |
+
+There is no username/password page. Opening the URL loads the booking UI; the API auto-uses a demo user.
+
+## Commands before opening the site
+
+```powershell
+# Terminal 1 — API
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# Terminal 2 — Web
+cd c:\TheBus\web
 npm install
-npm run dev
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Set `VITE_API_BASE=http://127.0.0.1:8000/api/v1`.
+Then browse to **http://127.0.0.1:5173**.
 
-Routes: `/` booking, `/plan` (deep link `?from=lat,lng&to=lat,lng`), `/tickets`, `/ticket`.
+One-time Neon / Alembic / CSV import: [docs/LEARNING-GUIDE.md](../docs/LEARNING-GUIDE.md) §9.
 
-Prototype confirm uses mock HMAC (`replace_me`) matching local backend. Swap to Razorpay Checkout.js for live.
+## Booking
+
+1. **Bus code** dropdown (`GET /buses`) — DEMO001…DEMO005  
+2. **From** / **To** stops  
+3. Pay: mock confirm, or Razorpay Checkout (UPI QR) when keys are real  
+4. Ticket page shows **ticket QR** image  
+
+API params / responses / Python owners: [docs/LEARNING-GUIDE.md](../docs/LEARNING-GUIDE.md) §11 · [docs/04-api-contract.md](../docs/04-api-contract.md).

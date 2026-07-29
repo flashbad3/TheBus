@@ -12,6 +12,15 @@ class TransitRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
+    def list_active_buses(self) -> list[Bus]:
+        return (
+            self.db.query(Bus)
+            .options(joinedload(Bus.route))
+            .filter(Bus.active.is_(True))
+            .order_by(Bus.bus_code)
+            .all()
+        )
+
     def get_bus_by_code(self, bus_code: str) -> Bus | None:
         return (
             self.db.query(Bus)

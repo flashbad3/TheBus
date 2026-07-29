@@ -2,6 +2,7 @@ package app.thebus
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.padding
@@ -26,29 +27,41 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import app.thebus.core.location.LocationProvider
 import app.thebus.core.network.ApiClient
 import app.thebus.core.network.ConfirmPaymentRequest
 import app.thebus.core.network.TicketOut
 import app.thebus.core.nfc.BusCodeParser
+import app.thebus.core.payments.CheckoutOrder
 import app.thebus.feature.booking.HomeScreen
 import app.thebus.feature.plan.PlanTripScreen
 import app.thebus.feature.ticket.MyTicketsScreen
 import app.thebus.feature.ticket.TicketDetailScreen
+import com.razorpay.Checkout
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     private val api by lazy { ApiClient.create(BuildConfig.API_BASE_URL) }
+    private var pendingOrder: CheckoutOrder? = null
+    private var onTicket: ((TicketOut) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Checkout.preload(applicationContext)
         val nfcCode = BusCodeParser.fromIntent(intent)
         setContent {
             val nav = rememberNavController()
             var lastTicket by remember { mutableStateOf<TicketOut?>(null) }
             var pendingCode by remember { mutableStateOf(nfcCode) }
             val scope = rememberCoroutineScope()
-            val locationProvider = remember { LocationProvider(this) }
+            onTicket = { t ->
+                lastTicket = t
+                nav.navigate("ticket")
+            }
 
             Scaffold(
                 bottomBar = {
@@ -86,22 +99,26 @@ class MainActivity : ComponentActivity() {
                     composable("home") {
                         HomeScreen(
                             api = api,
-                            locationProvider = locationProvider,
                             initialBusCode = pendingCode,
                             onCheckout = { order ->
-                                scope.launch {
-                                    val paymentId = "pay_android_${System.currentTimeMillis()}"
-                                    val signature = mockSignature(order.orderId, paymentId)
-                                    val ticket = api.confirm(
-                                        ConfirmPaymentRequest(
-                                            journeyId = order.journeyId,
-                                            razorpayOrderId = order.orderId,
-                                            razorpayPaymentId = paymentId,
-                                            razorpaySignature = signature,
-                                        ),
-                                    )
-                                    lastTicket = ticket
-                                    nav.navigate("ticket")
+                                if (order.paymentMode == "razorpay") {
+                                    pendingOrder = order
+                                    startRazorpayCheckout(order)
+                                } else {
+                                    scope.launch {
+                                        val paymentId = "pay_android_${System.currentTimeMillis()}"
+                                        val signature = mockSignature(order.orderId, paymentId)
+                                        val ticket = api.confirm(
+                                            ConfirmPaymentRequest(
+                                                journeyId = order.journeyId,
+                                                razorpayOrderId = order.orderId,
+                                                razorpayPaymentId = paymentId,
+                                                razorpaySignature = signature,
+                                            ),
+                                        )
+                                        lastTicket = ticket
+                                        nav.navigate("ticket")
+                                    }
                                 }
                             },
                         )
@@ -125,6 +142,48 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun startRazorpayCheckout(order: CheckoutOrder) {
+        try {
+            val checkout = Checkout()
+            checkout.setKeyID(order.keyId)
+            val options = JSONObject()
+            options.put("name", "TheBus")
+            options.put("description", "Bus ticket")
+            options.put("currency", "INR")
+            options.put("amount", order.amountPaise)
+            options.put("order_id", order.orderId)
+            checkout.open(this, options)
+        } catch (e: Exception) {
+            Toast.makeText(this, e.message ?: "Checkout failed", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        val order = pendingOrder ?: return
+        val paymentId = paymentData?.paymentId ?: razorpayPaymentId ?: return
+        val signature = paymentData?.signature ?: return
+        val orderId = paymentData?.orderId ?: order.orderId
+        CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val ticket = api.confirm(
+                    ConfirmPaymentRequest(
+                        journeyId = order.journeyId,
+                        razorpayOrderId = orderId,
+                        razorpayPaymentId = paymentId,
+                        razorpaySignature = signature,
+                    ),
+                )
+                onTicket?.invoke(ticket)
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, e.message ?: "Confirm failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        Toast.makeText(this, response ?: "Payment failed ($code)", Toast.LENGTH_LONG).show()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -1,44 +1,32 @@
-# Sample Bengaluru seed (paste into CSV files when scaffolding)
+# Sample Bengaluru seed — multi-bus corridors
 
-Plan mode cannot create `.csv` files; copy these into `config/bengaluru/` in Agent mode or manually.
+## Buses (dropdown)
 
-## stops.csv
+| bus_code | route | name |
+|----------|-------|------|
+| DEMO001 | 335E | Majestic - Electronic City |
+| DEMO002 | 335E | Majestic - Electronic City |
+| DEMO003 | 335E | Majestic - Electronic City |
+| DEMO004 | 201A | Majestic - Silk Board Express |
+| DEMO005 | 201A | Majestic - Silk Board Express |
 
-```csv
-stop_code,name,lat,lng
-MAJESTIC,Kempegowda Bus Station,12.9767,77.5713
-SILK,Silk Board,12.9177,77.6238
-ECITY,Electronic City,12.8452,77.6600
+## Import into Neon
+
+```powershell
+cd c:\TheBus
+.\backend\.venv\Scripts\activate
+$env:PYTHONPATH="c:\TheBus\backend"
+python scripts\import_transit.py --dir config\bengaluru
 ```
 
-## routes.csv
+## Restart API
 
-```csv
-route_code,name
-335E,Majestic - Electronic City
+```powershell
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-## route_stops.csv
+## Stops (10) on 335E; 201A uses Majestic→Silk subset
 
-```csv
-route_code,stop_code,sequence
-335E,MAJESTIC,1
-335E,SILK,2
-335E,ECITY,3
-```
-
-## buses.csv
-
-```csv
-bus_code,route_code,active
-DEMO001,335E,true
-```
-
-## fares.csv
-
-```csv
-route_code,from_stop_code,to_stop_code,amount_rupees
-335E,MAJESTIC,SILK,15
-335E,MAJESTIC,ECITY,25
-335E,SILK,ECITY,20
-```
+See `stops.csv`. Lat/lng stored for future Maps; booking UI uses From/To dropdowns (no GPS).

@@ -1,56 +1,174 @@
 import { NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { api, BusContext, Plan, Ticket } from "./api";
+import {
+  api,
+  BusContext,
+  BusItem,
+  openRazorpayCheckout,
+  Plan,
+  Ticket,
+  ticketQrImageUrl,
+} from "./api";
 
 function Home() {
-  const [code, setCode] = useState("DEMO001");
+  const [buses, setBuses] = useState<BusItem[]>([]);
+  const [code, setCode] = useState("");
+  const [stops, setStops] = useState<import("./api").StopBrief[]>([]);
+  const [routeLabel, setRouteLabel] = useState("");
+  const [fromId, setFromId] = useState("");
   const [ctx, setCtx] = useState<BusContext | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [payHint, setPayHint] = useState<string | null>(null);
   const nav = useNavigate();
 
-  async function load() {
+  useEffect(() => {
+    api
+      .listBuses()
+      .then((r) => {
+        setBuses(r.buses);
+        if (r.buses.length && !code) setCode(r.buses[0].bus_code);
+      })
+      .catch((e) => setErr(String(e)));
+  }, []);
+
+  async function loadBus(selected?: string) {
+    const busCode = (selected ?? code).trim().toUpperCase();
+    if (!busCode) return;
+    setCode(busCode);
     setErr(null);
+    setPayHint(null);
+    setLoading(true);
+    setCtx(null);
+    setFromId("");
     try {
-      setCtx(await api.busContext(code, 12.9767, 77.5713));
+      const list = await api.busStops(busCode);
+      setStops(list.stops);
+      setRouteLabel(`${list.route.code} · ${list.route.name}`);
+      if (list.stops.length) {
+        const first = list.stops[0].id;
+        setFromId(first);
+        setCtx(await api.busContext(busCode, { boardingStopId: first }));
+      }
     } catch (e) {
       setErr(String(e));
+      setStops([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function onFromChange(id: string) {
+    setFromId(id);
+    setErr(null);
+    if (!id) {
+      setCtx(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      setCtx(await api.busContext(code, { boardingStopId: id }));
+    } catch (e) {
+      setErr(String(e));
+      setCtx(null);
+    } finally {
+      setLoading(false);
     }
   }
 
   async function pay(toId: string) {
-    if (!ctx) return;
+    if (!fromId) return;
+    setLoading(true);
+    setPayHint(null);
     try {
       const j = await api.createJourney({
-        bus_code: ctx.bus_code,
-        from_stop_id: ctx.boarding_stop.id,
+        bus_code: code.trim().toUpperCase(),
+        from_stop_id: fromId,
         to_stop_id: toId,
       });
-      const t = await api.confirm(j.journey_id, j.order_id);
-      nav("/ticket", { state: t });
+
+      if (j.payment_mode === "razorpay") {
+        setPayHint("Open Checkout / scan UPI QR in the Razorpay window…");
+        const paid = await openRazorpayCheckout({
+          key: j.razorpay_key_id,
+          orderId: j.order_id,
+          amountPaise: j.amount_paise,
+        });
+        const t = await api.confirm(j.journey_id, paid.orderId, {
+          paymentId: paid.paymentId,
+          signature: paid.signature,
+        });
+        nav("/ticket", { state: t });
+      } else {
+        const t = await api.confirm(j.journey_id, j.order_id);
+        nav("/ticket", { state: t });
+      }
     } catch (e) {
       setErr(String(e));
+    } finally {
+      setLoading(false);
+      setPayHint(null);
     }
   }
 
   return (
     <div>
       <p className="brand">TheBus</p>
-      <p className="muted">Enter bus code → pay → ticket</p>
-      <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Bus code" />
-      <button type="button" onClick={load}>Find stops</button>
+      <p className="muted">Select bus → From → To → pay (Checkout QR when Razorpay keys set)</p>
+      <label className="muted" htmlFor="bus-code">
+        Bus code
+      </label>
+      <select
+        id="bus-code"
+        value={code}
+        onChange={(e) => {
+          setCode(e.target.value);
+          void loadBus(e.target.value);
+        }}
+        disabled={loading || buses.length === 0}
+      >
+        {buses.length === 0 && <option value="">Loading buses…</option>}
+        {buses.map((b) => (
+          <option key={b.bus_code} value={b.bus_code}>
+            {b.bus_code} — {b.route.code} {b.route.name}
+          </option>
+        ))}
+      </select>
+      <button type="button" onClick={() => loadBus()} disabled={loading || !code.trim()}>
+        Load route
+      </button>
       {err && <p className="muted">{err}</p>}
-      {ctx && (
+      {payHint && <p className="muted">{payHint}</p>}
+      {stops.length > 0 && (
         <div className="card">
-          <div>Boarding: {ctx.boarding_stop.name}</div>
-          <div className="muted">{ctx.route.code} · {ctx.route.name}</div>
-          {ctx.destinations.map((d) => (
-            <div className="row" key={d.stop.id}>
-              <span>{d.stop.name}</span>
-              <button type="button" style={{ width: "auto" }} onClick={() => pay(d.stop.id)}>
-                {d.amount_display}
-              </button>
-            </div>
-          ))}
+          <div className="muted">{routeLabel}</div>
+          <label className="muted" htmlFor="from-stop">
+            From (current / boarding)
+          </label>
+          <select id="from-stop" value={fromId} onChange={(e) => onFromChange(e.target.value)} disabled={loading}>
+            {stops.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.sequence != null ? `${s.sequence}. ` : ""}
+                {s.name}
+              </option>
+            ))}
+          </select>
+          {ctx && (
+            <>
+              <p className="muted" style={{ marginTop: 12 }}>
+                To (destination) — tap fare to pay
+              </p>
+              {ctx.destinations.length === 0 && <p className="muted">No destinations ahead on this route.</p>}
+              {ctx.destinations.map((d) => (
+                <div className="row" key={d.stop.id}>
+                  <span>{d.stop.name}</span>
+                  <button type="button" style={{ width: "auto" }} disabled={loading} onClick={() => pay(d.stop.id)}>
+                    {d.amount_display}
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -175,6 +293,14 @@ function TicketFromNav() {
       <div className="card">
         <div>{stored.ticket_number}</div>
         <div>{stored.amount_display}</div>
+        <p className="muted">Show this QR to the conductor</p>
+        <img
+          className="ticket-qr"
+          src={ticketQrImageUrl(stored.qr_payload)}
+          alt="Ticket QR"
+          width={220}
+          height={220}
+        />
         <div className="qr">{stored.qr_payload}</div>
         {stored.legs.map((l) => (
           <div key={l.sequence} className="row">

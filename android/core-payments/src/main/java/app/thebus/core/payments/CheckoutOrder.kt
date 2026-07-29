@@ -9,6 +9,7 @@ data class CheckoutOrder(
     val amountPaise: Int,
     val keyId: String,
     val journeyId: String,
+    val paymentMode: String = "mock",
 )
 
 object PaymentResultMapper {

@@ -1,29 +1,22 @@
-# Android (Phase 1+)
+# Android
 
-Kotlin + Jetpack Compose multi-module app.
+Kotlin + Jetpack Compose.
 
-## Modules
+## Booking
 
-| Module | Role |
-|--------|------|
-| `app` | Nav: Home, Plan, My Tickets, Account |
-| `core-nfc` | NDEF / deep link `bus_code` |
-| `core-location` | Fused location |
-| `core-network` | Retrofit → `/api/v1` |
-| `core-payments` | Checkout order helpers (no secrets) |
-| `feature-booking` | Bus code → stops → journey |
-| `feature-ticket` | Current / Past + detail |
-| `feature-plan` | Phase 2 plan trip UI |
+1. **Bus code** dropdown from `GET /buses`  
+2. From / To pickers  
+3. Pay: mock HMAC, or Razorpay Checkout SDK when `payment_mode=razorpay`  
+4. Ticket detail renders **ticket QR** (qrcode-kotlin)
 
-## Local API
+## Run
 
-Emulator default: `http://10.0.2.2:8000/api/v1/` (`BuildConfig.API_BASE_URL`).
-
-Copy `local.properties.example` → `local.properties` with your SDK path.
-
-```bash
-cd android
-./gradlew :app:assembleDebug
+```powershell
+# API on :8000
+cd c:\TheBus\android
+.\gradlew :app:installDebug
 ```
 
-Prototype pay path uses mock HMAC matching backend `RAZORPAY_KEY_SECRET=replace_me`. Swap for Razorpay Checkout SDK before live.
+Emulator API: `http://10.0.2.2:8000/api/v1/`
+
+**Web UI (same API):** http://127.0.0.1:5173 — [LEARNING-GUIDE.md](../docs/LEARNING-GUIDE.md) §9 / §11 · [04-api-contract.md](../docs/04-api-contract.md).

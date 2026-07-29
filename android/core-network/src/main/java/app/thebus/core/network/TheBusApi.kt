@@ -31,7 +31,27 @@ data class BusContextResponse(
     val route: RouteBrief,
     @Json(name = "boarding_stop") val boardingStop: StopBrief,
     val destinations: List<DestinationOut>,
+    @Json(name = "route_stops") val routeStops: List<StopBrief> = emptyList(),
     @Json(name = "config_version") val configVersion: Int,
+)
+
+@JsonClass(generateAdapter = true)
+data class BusStopsResponse(
+    @Json(name = "bus_code") val busCode: String,
+    val route: RouteBrief,
+    val stops: List<StopBrief>,
+    @Json(name = "config_version") val configVersion: Int,
+)
+
+@JsonClass(generateAdapter = true)
+data class BusListItem(
+    @Json(name = "bus_code") val busCode: String,
+    val route: RouteBrief,
+)
+
+@JsonClass(generateAdapter = true)
+data class BusListResponse(
+    val buses: List<BusListItem>,
 )
 
 @JsonClass(generateAdapter = true)
@@ -52,6 +72,27 @@ data class CreateJourneyResponse(
     @Json(name = "amount_paise") val amountPaise: Int,
     @Json(name = "razorpay_key_id") val razorpayKeyId: String,
     val status: String,
+    @Json(name = "payment_mode") val paymentMode: String = "mock",
+)
+
+@JsonClass(generateAdapter = true)
+data class TicketLite(
+    val id: String,
+    @Json(name = "ticket_number") val ticketNumber: String,
+    @Json(name = "amount_display") val amountDisplay: String,
+    @Json(name = "qr_payload") val qrPayload: String,
+    val status: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class JourneyStatusResponse(
+    @Json(name = "journey_id") val journeyId: String,
+    val status: String,
+    @Json(name = "amount_paise") val amountPaise: Int,
+    @Json(name = "order_id") val orderId: String? = null,
+    @Json(name = "payment_status") val paymentStatus: String? = null,
+    @Json(name = "ticket_id") val ticketId: String? = null,
+    val ticket: TicketLite? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -126,16 +167,27 @@ data class StopRef(
 )
 
 interface TheBusApi {
+    @GET("buses")
+    suspend fun listBuses(): BusListResponse
+
+    @GET("buses/{busCode}/stops")
+    suspend fun busStops(
+        @Path("busCode") busCode: String,
+    ): BusStopsResponse
+
     @GET("buses/{busCode}/context")
     suspend fun busContext(
         @Path("busCode") busCode: String,
-        @Query("lat") lat: Double?,
-        @Query("lng") lng: Double?,
+        @Query("lat") lat: Double? = null,
+        @Query("lng") lng: Double? = null,
         @Query("boarding_stop_id") boardingStopId: String? = null,
     ): BusContextResponse
 
     @POST("journeys")
     suspend fun createJourney(@Body body: CreateJourneyRequest): CreateJourneyResponse
+
+    @GET("journeys/{journeyId}")
+    suspend fun journeyStatus(@Path("journeyId") journeyId: String): JourneyStatusResponse
 
     @POST("journeys/plan")
     suspend fun plan(@Body body: PlanRequest): PlanResponse

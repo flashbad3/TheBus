@@ -11,9 +11,22 @@ from app.services.razorpay_client import RazorpayClient
 def test_import_seed(seeded: Session) -> None:
     from app.models.bus import Bus
     from app.models.fare import Fare
+    from app.models.stop import Stop
 
     assert seeded.query(Bus).filter(Bus.bus_code == "DEMO001").one()
-    assert seeded.query(Fare).count() == 3
+    assert seeded.query(Bus).filter(Bus.active.is_(True)).count() == 5
+    assert seeded.query(Stop).count() == 10
+    assert seeded.query(Fare).count() >= 40
+
+
+def test_list_buses(client: TestClient, seeded: Session) -> None:
+    resp = client.get("/api/v1/buses")
+    assert resp.status_code == 200
+    buses = resp.json()["buses"]
+    assert len(buses) == 5
+    codes = {b["bus_code"] for b in buses}
+    assert {"DEMO001", "DEMO004", "DEMO005"} <= codes
+    assert any(b["route"]["code"] == "201A" for b in buses)
 
 
 def test_import_rejects_bad_fare(db_session: Session, tmp_path: Path) -> None:
@@ -29,14 +42,40 @@ def test_import_rejects_bad_fare(db_session: Session, tmp_path: Path) -> None:
         ConfigImportService(db_session).import_dir(tmp_path)
 
 
+def test_bus_stops_list(client: TestClient, seeded: Session) -> None:
+    resp = client.get("/api/v1/buses/DEMO001/stops")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["bus_code"] == "DEMO001"
+    assert len(data["stops"]) == 10
+    assert data["stops"][0]["code"] == "MAJESTIC"
+    assert data["stops"][-1]["code"] == "ECITY"
+
+
 def test_bus_context(client: TestClient, seeded: Session) -> None:
     resp = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9177, "lng": 77.6238})
     assert resp.status_code == 200
     data = resp.json()
     assert data["bus_code"] == "DEMO001"
     assert data["boarding_stop"]["code"] == "SILK"
-    assert len(data["destinations"]) == 1
-    assert data["destinations"][0]["amount_paise"] == 2000
+    assert len(data["route_stops"]) == 10
+    assert len(data["destinations"]) >= 1
+    assert data["destinations"][-1]["stop"]["code"] == "ECITY"
+    assert data["destinations"][-1]["amount_paise"] == 2200
+
+
+def test_bus_context_boarding_stop_id(client: TestClient, seeded: Session) -> None:
+    stops = client.get("/api/v1/buses/DEMO001/stops").json()["stops"]
+    madivala = next(s for s in stops if s["code"] == "MADIVALA")
+    resp = client.get(
+        "/api/v1/buses/DEMO001/context",
+        params={"boarding_stop_id": madivala["id"]},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["boarding_stop"]["code"] == "MADIVALA"
+    assert all(d["stop"]["code"] != "MAJESTIC" for d in data["destinations"])
+    assert data["destinations"][0]["amount_paise"] > 0
 
 
 def test_bus_context_unknown(client: TestClient, seeded: Session) -> None:
@@ -44,7 +83,10 @@ def test_bus_context_unknown(client: TestClient, seeded: Session) -> None:
 
 
 def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
-    ctx = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9767, "lng": 77.5713}).json()
+    ctx = client.get(
+        "/api/v1/buses/DEMO001/context",
+        params={"boarding_stop_id": client.get("/api/v1/buses/DEMO001/stops").json()["stops"][0]["id"]},
+    ).json()
     from_id = ctx["boarding_stop"]["id"]
     to_id = ctx["destinations"][-1]["stop"]["id"]
     create = client.post(
@@ -53,9 +95,16 @@ def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
     )
     assert create.status_code == 200
     body = create.json()
-    assert body["amount_paise"] == 2500
+    assert body["amount_paise"] == 4000  # MAJESTIC → ECITY ₹40
+    assert body["payment_mode"] == "mock"
     order_id = body["order_id"]
     journey_id = body["journey_id"]
+
+    status = client.get(f"/api/v1/journeys/{journey_id}")
+    assert status.status_code == 200
+    assert status.json()["status"] == "PENDING_PAYMENT"
+    assert status.json()["ticket"] is None
+
     payment_id = "pay_test_1"
     sig = RazorpayClient.mock_signature(order_id, payment_id)
     confirm = client.post(
@@ -69,9 +118,13 @@ def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
     )
     assert confirm.status_code == 200
     ticket = confirm.json()
-    assert ticket["total_amount_paise"] == 2500
+    assert ticket["total_amount_paise"] == 4000
     assert len(ticket["legs"]) == 1
     assert "X-TheBus-Confirm-Ms" in confirm.headers
+
+    status2 = client.get(f"/api/v1/journeys/{journey_id}")
+    assert status2.json()["ticket"]["ticket_number"] == ticket["ticket_number"]
+    assert status2.json()["payment_status"] == "PAID"
 
     # idempotent
     confirm2 = client.post(

@@ -27,7 +27,9 @@ class Settings(BaseSettings):
     planner_engine: str = "google"
     boarding_radius_meters: float = 200.0
     ticket_valid_hours: int = 4
-    cors_origins: str = "http://localhost:5173,http://localhost:3000"
+    cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
+    )
 
     @property
     def cors_origin_list(self) -> list[str]:

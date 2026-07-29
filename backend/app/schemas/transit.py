@@ -28,5 +28,22 @@ class BusContextResponse(BaseModel):
     route: RouteBrief
     boarding_stop: StopBrief
     destinations: list[DestinationOut]
+    route_stops: list[StopBrief] = Field(default_factory=list)
     config_version: int
     distance_to_boarding_m: float | None = None
+
+
+class BusStopsResponse(BaseModel):
+    bus_code: str
+    route: RouteBrief
+    stops: list[StopBrief]
+    config_version: int
+
+
+class BusListItem(BaseModel):
+    bus_code: str
+    route: RouteBrief
+
+
+class BusListResponse(BaseModel):
+    buses: list[BusListItem]
