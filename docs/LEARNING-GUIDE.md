@@ -5,6 +5,7 @@ This document is for you if you are new to Python / FastAPI. It explains:
 0. **Foundations: Postgres + Docker + Neon** (read this first if those words are confusing)  
 1. What changed and why  
 2. Which files were created (**§3.10 = every Python file / function**)  
+2b. **§3.11 = full UI flow: screen → API → Python scripts** (login → ticket)  
 3. How the FastAPI backend is layered (block by block)  
 4. Alembic schema  
 5. Mock Razorpay  
@@ -45,7 +46,9 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 Then open **http://127.0.0.1:5173/login**.
 
-One-time setup (Neon, venv, CSV import) is in **§9** below. Full API request/response + which `.py` file handles each call is in **§11** and [04-api-contract.md](04-api-contract.md). Python scripts explained line-by-line: **§3.10**.
+One-time setup (Neon, venv, CSV import) is in **§9** below. Full API request/response + which `.py` file handles each call is in **§11** and [04-api-contract.md](04-api-contract.md).  
+
+**Where Python scripts are explained:** **§3.10** (every `.py` file) · **§3.11** (screen → API → Python from login to ticket QR) · also [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md).
 
 ---
 
@@ -523,6 +526,142 @@ alembic upgrade head
 | `conftest.py` | In-memory SQLite; `seeded` imports transit + **`seed_users_from_csv`**; `auth_headers` logs in using username/password **read from the same CSV** (not hardcoded in test asserts for the secret path) |
 | `test_phase1_api.py` | Buses, journey/pay/ticket, login scoped to user |
 | `test_phase1_gate.py` | SLA, current/past, CSV validation |
+
+### 3.11 End-to-end flow: screen → API → Python (start to finish)
+
+This section answers: **which screen am I on, which HTTP API fires, which Python files run.**  
+Web UI code lives in `web/src/App.tsx` + `web/src/api.ts`. Backend always enters via `backend/app/main.py` → a **router** → a **service** → a **repository** → Neon.
+
+#### Before any screen (one-time / daily setup — Python CLIs)
+
+| Step | What you run | Python that runs | Result in DB |
+|------|--------------|------------------|--------------|
+| 1 | `alembic upgrade head` | `alembic/env.py` → `0001` / `0002` / `0003` | Tables + seed user from CSV |
+| 2 | `python scripts/seed_users.py` (optional if 0003 already ran) | `scripts/seed_users.py` → `services/user_seed.py` → `passwords.hash_password` | Row in `users` with `password_hash` |
+| 3 | `python scripts/import_transit.py --dir config/bengaluru` | `scripts/import_transit.py` → `services/config_import.py` | Stops, routes, buses, fares |
+| 4 | `uvicorn app.main:app …` | `main.py` loads routers | API listening on `:8000` |
+| 5 | `npm run dev` (Vite) | *(TypeScript, not Python)* | Web on `:5173` |
+
+Open: **http://127.0.0.1:5173/login**
+
+#### Master diagram (happy path)
+
+```text
+[Login screen] ─────────────────────────────────────────────► POST /auth/login
+       │                                                         └─ auth.py → passwords.verify_password
+       │                                                              → security.create_access_token
+       ▼
+[Home] load buses ──────────────────────────────────────────► GET /buses
+       │                                                         └─ buses.py → transit.list_buses
+       │  Load route ─────────────────────────────────────────► GET /buses/{code}/stops
+       │                                                         └─ transit.bus_stops
+       │  From change / auto context ─────────────────────────► GET /buses/{code}/context?boarding_stop_id=
+       │                                                         └─ transit.bus_context
+       │  Tap To (pay) ───────────────────────────────────────► POST /journeys
+       │                                                         └─ journeys.py → JourneyService.create_single_leg
+       │                                                              → razorpay_client.create_order
+       │                                                              → Payment(user_id, journey_id)
+       │         mock pay ────────────────────────────────────► POST /payments/confirm
+       │         OR Razorpay Checkout then confirm                 └─ PaymentService.confirm → TicketService.issue
+       ▼
+[Ticket screen]  (ticket JSON from confirm; QR from qr_payload)
+       │
+       ├─ [My Tickets] Current / Past ────────────────────────► GET /tickets?scope=current|past
+       │                                                         └─ tickets.py → TicketService.list_tickets
+       └─ [Profile] ──────────────────────────────────────────► GET /auth/me
+                                                                 └─ auth.py → UserRepository.get
+```
+
+#### Screen-by-screen detail
+
+##### Screen 0 — Browser opens `/login` (`RequireAuth` redirect)
+
+| | |
+|--|--|
+| **Web** | `App.tsx` → `<Login />` if no JWT in `localStorage` |
+| **API** | none yet |
+| **Python** | none yet |
+
+##### Screen 1 — Login (`/login`)
+
+| User action | Web (`api.ts`) | HTTP API | Python chain |
+|-------------|----------------|----------|--------------|
+| Click **Sign in** | `api.login(username, password)` | `POST /api/v1/auth/login` `{ username, password }` | `routers/auth.py` → `login()` → `UserRepository.get_by_username` → `passwords.verify_password(plain, user.password_hash)` → `security.create_access_token` |
+| After token saved | `api.me()` | `GET /api/v1/auth/me` + `Authorization: Bearer` | `auth.py` → `me()` → `get_current_user_id` (`security.py`) → `UserRepository.get` |
+| Success | `nav("/")` | — | — |
+
+JWT is stored in `localStorage` (`thebus_access_token`). Every later booking/ticket call sends `Authorization: Bearer …`.
+
+##### Screen 2 — Home booking (`/`)
+
+| User action | Web | HTTP API | Python chain |
+|-------------|-----|----------|--------------|
+| Page load | `api.listBuses()` | `GET /api/v1/buses` | `routers/buses.py` → `TransitService.list_buses` → `repositories/transit.py` |
+| Select bus / **Load route** | `api.busStops(code)` | `GET /api/v1/buses/{bus_code}/stops` | `buses.py` → `TransitService.bus_stops` |
+| Auto / change **From** | `api.busContext(code, { boardingStopId })` | `GET /api/v1/buses/{bus_code}/context?boarding_stop_id=` | `buses.py` → `TransitService.bus_context` (fares via transit repo) |
+| Tap a **To** fare | `api.createJourney({ bus_code, from_stop_id, to_stop_id })` | `POST /api/v1/journeys` | `routers/journeys.py` → `get_current_user_id` → `JourneyService.create_single_leg` → creates `Journey(user_id=…)` + `JourneyLeg` + `Payment(user_id=…, journey_id=…)` via `RazorpayClient.create_order` |
+| Mock pay (`payment_mode=mock`) | `api.confirm(journey_id, order_id)` (client HMAC) | `POST /api/v1/payments/confirm` | `routers/payments.py` → `PaymentService.confirm` → `RazorpayClient.verify_payment_signature` → mark PAID → `TicketService.issue` (`_sign_qr`) |
+| Real Razorpay | `openRazorpayCheckout` then `api.confirm(…, signature)` | same confirm | same `PaymentService.confirm` |
+| Optional poll | `api.journeyStatus(id)` | `GET /api/v1/journeys/{id}` | `JourneyService.get_status` (owner check) |
+| Success | `nav("/ticket", { state: ticket })` | — | — |
+
+##### Screen 3 — Ticket QR (`/ticket`)
+
+| | |
+|--|--|
+| **Web** | Shows `ticket_number`, amount, QR image from `qr_payload` (no new API required; data came from confirm) |
+| **API** | Optional refresh: `GET /tickets/{id}` |
+| **Python** | `tickets.py` → `TicketService.get_ticket` |
+
+##### Screen 4 — My Tickets (`/tickets`)
+
+| User action | Web | HTTP API | Python chain |
+|-------------|-----|----------|--------------|
+| Tab **Current** | `api.tickets("current")` | `GET /api/v1/tickets?scope=current` | `tickets.py` → `TicketService.list_tickets` → `TicketRepository.list_for_user` JOIN `journeys` WHERE `user_id = me` AND still valid |
+| Tab **Past** | `api.tickets("past")` | `GET /api/v1/tickets?scope=past` | Same list filter for used/expired |
+
+##### Screen 5 — Profile (`/profile`)
+
+| User action | Web | HTTP API | Python chain |
+|-------------|-----|----------|--------------|
+| Page load | `api.me()` | `GET /api/v1/auth/me` | `auth.py` → `UserRepository.get` |
+| **Log out** | `clearSession()` → `/login` | none | none |
+
+##### Optional — Plan trip (`/plan`)
+
+| User action | Web | HTTP API | Python chain |
+|-------------|-----|----------|--------------|
+| Plan | `api.plan(origin, destination)` | `POST /api/v1/journeys/plan` | `journeys.py` → `PlannerService.plan` (`services/planner.py`) |
+| Pay cumulative | `api.createPlanJourney` then `api.confirm` | `POST /journeys` (`source=plan`) + `POST /payments/confirm` | `JourneyService.create_from_plan` → same payment/ticket path |
+
+#### Quick lookup table (UI event → API → primary `.py`)
+
+| UI event | Method + path | Router | Service | Models touched |
+|----------|---------------|--------|---------|----------------|
+| Sign in | `POST /auth/login` | `auth.py` | `passwords` + `security` | `users` (read) |
+| Profile | `GET /auth/me` | `auth.py` | — | `users` (read) |
+| Bus dropdown | `GET /buses` | `buses.py` | `transit.py` | `buses`, `routes` |
+| From list | `GET /buses/{code}/stops` | `buses.py` | `transit.py` | `route_stops`, `stops` |
+| To + fares | `GET /buses/{code}/context` | `buses.py` | `transit.py` | `fares`, `stops` |
+| Start pay | `POST /journeys` | `journeys.py` | `journey.py` + `razorpay_client.py` | `journeys`, `journey_legs`, `payments` |
+| Finish pay | `POST /payments/confirm` | `payments.py` | `journey.PaymentService` | `payments`, `tickets`, `journeys.status` |
+| Poll pay | `GET /journeys/{id}` | `journeys.py` | `journey.JourneyService` | `journeys`, `payments`, `tickets` |
+| Ticket lists | `GET /tickets?scope=` | `tickets.py` | `journey.TicketService` | `tickets`⋈`journeys` |
+| Plan | `POST /journeys/plan` | `journeys.py` | `planner.py` | (read fares / mock legs) |
+
+#### Same stack, one request (mental model)
+
+```text
+Browser (App.tsx)
+   → fetch  http://127.0.0.1:8000/api/v1/...
+      → main.py (CORS + router mount)
+         → routers/*.py
+            → services/*.py
+               → repositories/*.py
+                  → models/*.py  →  Neon Postgres
+```
+
+More API JSON shapes: **§11** · [04-api-contract.md](04-api-contract.md) · standalone copy of this flow: [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md).
 
 ---
 
@@ -1530,6 +1669,9 @@ That is why ticket responses always include `legs[]` even when length is 1.
 | [01-vision-and-scope.md](01-vision-and-scope.md) | Product principles |
 | [03-lld-phase1.md](03-lld-phase1.md) | Schema + NFC + payment LLD |
 | [03-lld-phase2.md](03-lld-phase2.md) | Google plan + multi-leg |
+| [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §3.10 | **Every Python file / function** |
+| [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §3.11 | **Screen → API → Python** (login → ticket) |
+| [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md) | Same end-to-end flow (short standalone) |
 | [04-api-contract.md](04-api-contract.md) | **Full API params / responses / Python owners** |
 | [05-security-payments.md](05-security-payments.md) | Payment security |
 | [NEON-SETUP.md](NEON-SETUP.md) | Neon `DATABASE_URL` |
