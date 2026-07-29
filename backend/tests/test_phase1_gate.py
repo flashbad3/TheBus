@@ -1,12 +1,10 @@
 """Phase 1 exit gate automated checks (US-T1-*)."""
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models.ticket import Ticket
 from app.services.config_import import ConfigImportError, ConfigImportService
 from app.services.razorpay_client import RazorpayClient
 
@@ -76,16 +74,24 @@ def test_current_past_and_legs(client: TestClient, seeded: Session, auth_headers
     ticket_id = r["confirm"].json()["id"]
     detail = client.get(f"/api/v1/tickets/{ticket_id}", headers=auth_headers).json()
     assert len(detail["legs"]) >= 1
-    current = client.get("/api/v1/tickets", params={"scope": "current"}, headers=auth_headers).json()
-    assert any(t["id"] == ticket_id for t in current)
+    assert "booked_at" in detail
 
-    # expire
-    row = seeded.get(Ticket, __import__("uuid").UUID(ticket_id))
-    assert row is not None
-    row.valid_until = datetime.now(UTC) - timedelta(hours=1)
-    seeded.commit()
+    current = client.get("/api/v1/tickets", params={"scope": "current"}, headers=auth_headers).json()
+    assert len(current) == 1
+    assert current[0]["id"] == ticket_id
+    assert current[0]["booked_at"]
+
+    # second purchase → current is only the newest; past lists all
+    r2 = _book(client, auth_headers)
+    ticket_id_2 = r2["confirm"].json()["id"]
+    current2 = client.get("/api/v1/tickets", params={"scope": "current"}, headers=auth_headers).json()
+    assert len(current2) == 1
+    assert current2[0]["id"] == ticket_id_2
+
     past = client.get("/api/v1/tickets", params={"scope": "past"}, headers=auth_headers).json()
-    assert any(t["id"] == ticket_id for t in past)
+    past_ids = {t["id"] for t in past}
+    assert ticket_id in past_ids and ticket_id_2 in past_ids
+    assert all("booked_at" in t for t in past)
 
 
 def test_config_reimport_updates_fare(client: TestClient, seeded: Session, tmp_path: Path) -> None:

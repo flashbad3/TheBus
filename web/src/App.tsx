@@ -6,6 +6,7 @@ import {
   BusContext,
   BusItem,
   clearSession,
+  formatPurchasedAt,
   getStoredProfile,
   isLoggedIn,
   openRazorpayCheckout,
@@ -396,7 +397,9 @@ function Tickets() {
   return (
     <div>
       <p className="brand">My Tickets</p>
-      <p className="muted">Scoped to your user id (journey.user_id → ticket)</p>
+      <p className="muted">
+        Current = your latest purchase only · Past = all tickets you bought
+      </p>
       <div style={{ display: "flex", gap: 8 }}>
         <button type="button" style={{ width: "auto" }} onClick={() => setTab("current")}>
           Current
@@ -412,6 +415,9 @@ function Tickets() {
           <div className="muted">
             {t.amount_display} · {t.status}
           </div>
+          {t.booked_at && (
+            <div className="ticket-stamp">Purchased {formatPurchasedAt(t.booked_at)}</div>
+          )}
         </div>
       ))}
     </div>
@@ -434,6 +440,9 @@ function TicketFromNav() {
       <div className="card">
         <div>{stored.ticket_number}</div>
         <div>{stored.amount_display}</div>
+        {stored.booked_at && (
+          <p className="ticket-stamp">Purchased {formatPurchasedAt(stored.booked_at)}</p>
+        )}
         <p className="muted">Show this QR to the conductor</p>
         <img
           className="ticket-qr"

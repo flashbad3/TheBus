@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.orm import Session, joinedload
@@ -6,7 +5,6 @@ from sqlalchemy.orm import Session, joinedload
 from app.models.journey import Journey, JourneyLeg
 from app.models.payment import Payment
 from app.models.ticket import Ticket
-from app.models.enums import TicketStatus
 
 
 class JourneyRepository:
@@ -84,18 +82,16 @@ class TicketRepository:
         return self.db.query(Ticket).filter(Ticket.journey_id == journey_id).one_or_none()
 
     def list_for_user(self, user_id: UUID, scope: str) -> list[Ticket]:
-        now = datetime.now(UTC)
+        """current = only the user's latest purchase; past = all purchases for that user."""
         q = (
             self.db.query(Ticket)
             .join(Journey)
             .options(joinedload(Ticket.journey).joinedload(Journey.legs))
             .filter(Journey.user_id == user_id)
+            .order_by(Ticket.booked_at.desc(), Ticket.id.desc())
         )
         if scope == "current":
-            q = q.filter(Ticket.status == TicketStatus.ISSUED.value, Ticket.valid_until > now)
-        elif scope == "past":
-            q = q.filter(
-                (Ticket.status.in_([TicketStatus.USED.value, TicketStatus.EXPIRED.value]))
-                | (Ticket.valid_until <= now)
-            )
-        return q.order_by(Ticket.booked_at.desc()).all()
+            latest = q.first()
+            return [latest] if latest else []
+        # past: full purchase history for this user
+        return q.all()

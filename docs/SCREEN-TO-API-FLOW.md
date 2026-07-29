@@ -82,8 +82,8 @@ Shows QR from `qr_payload`. Optional: `GET /api/v1/tickets/{id}` → `TicketServ
 
 | Tab | API | Python |
 |-----|-----|--------|
-| Current | `GET /api/v1/tickets?scope=current` | `tickets.py` → `TicketService.list_tickets` → JOIN tickets↔journeys **for this user** |
-| Past | `GET /api/v1/tickets?scope=past` | same |
+| Current | `GET /api/v1/tickets?scope=current` | Latest ticket only (`booked_at` desc, limit 1) |
+| Past | `GET /api/v1/tickets?scope=past` | All tickets for this user; UI stamps `booked_at` |
 
 ### 5. Profile (`/profile`)
 

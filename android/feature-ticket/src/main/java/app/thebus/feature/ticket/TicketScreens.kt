@@ -66,7 +66,12 @@ fun MyTicketsScreen(api: TheBusApi, onOpen: (TicketOut) -> Unit) {
             items(tickets) { t ->
                 ListItem(
                     headlineContent = { Text(t.ticketNumber) },
-                    supportingContent = { Text("${t.amountDisplay} · ${t.status}") },
+                    supportingContent = {
+                        Column {
+                            Text("${t.amountDisplay} · ${t.status}")
+                            Text("Purchased ${formatPurchasedAt(t.bookedAt)}")
+                        }
+                    },
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
             }
@@ -89,6 +94,7 @@ fun TicketDetailScreen(ticket: TicketOut) {
         Text("Ticket", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
         Text(ticket.ticketNumber)
         Text(ticket.amountDisplay)
+        Text("Purchased ${formatPurchasedAt(ticket.bookedAt)}")
         Text("Show this QR to the conductor")
         qrBitmap?.let {
             Image(
@@ -106,4 +112,12 @@ fun TicketDetailScreen(ticket: TicketOut) {
             )
         }
     }
+}
+
+private fun formatPurchasedAt(iso: String): String {
+    return runCatching {
+        val instant = java.time.Instant.parse(iso)
+        val zoned = instant.atZone(java.time.ZoneId.systemDefault())
+        java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm:ss").format(zoned)
+    }.getOrElse { iso }
 }

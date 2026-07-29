@@ -140,8 +140,11 @@ Schema: `JourneyStatusResponse`.
 
 ### `GET /api/v1/tickets?scope=current|past`
 
-**Query:** `scope` required (`current` or `past`)  
-**Response:** `TicketOut[]`
+**Query:** `scope` required  
+- `current` — only the user's **most recently purchased** ticket (0 or 1 item)  
+- `past` — **all** tickets purchased by that user  
+
+**Response:** `TicketOut[]` with `booked_at` (purchase timestamp), `valid_until`, `qr_payload`, `legs[]`
 
 ### `GET /api/v1/tickets/{ticket_id}`
 

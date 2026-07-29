@@ -116,6 +116,8 @@ export type Ticket = {
   amount_display: string;
   qr_payload: string;
   status: string;
+  booked_at?: string;
+  valid_until?: string;
   legs: {
     sequence: number;
     leg_type: string;
@@ -124,6 +126,21 @@ export type Ticket = {
     amount_paise: number;
   }[];
 };
+
+/** Purchase stamp for ticket UI (local date + time). */
+export function formatPurchasedAt(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
 
 export type Plan = {
   payable: boolean;
