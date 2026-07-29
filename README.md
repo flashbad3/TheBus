@@ -16,16 +16,22 @@ Digital bus ticketing for Bengaluru — ultra fast, minimal, configurable.
 
 ## Quick start (backend)
 
+Docker is **optional**. If Docker Desktop is blocked (company group policy), use free **Neon** Postgres — full steps: [docs/NEON-SETUP.md](docs/NEON-SETUP.md).
+
 ```bash
-docker compose up -d db
+# 1) Create free Neon DB → set DATABASE_URL in .env (see docs/NEON-SETUP.md)
+copy .env.example .env
+copy .env backend\.env
+
 cd backend
 pip install -r requirements.txt
-# copy ../.env.example to ../.env or set DATABASE_URL
 alembic upgrade head
 python ../scripts/import_transit.py --dir ../config/bengaluru
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 pytest -q
 ```
+
+# Docker local DB is commented out in docker-compose.yml while blocked by IT.
 
 ## Docs
 
@@ -38,5 +44,5 @@ See [docs/](docs/) — vision, HLD, LLD, API, ADO stories, [demo](docs/demo-phas
 - Android: Kotlin + Jetpack Compose (`android/`)
 - Backend: Python FastAPI (`backend/`)
 - Web PWA: Vite + React (`web/`)
-- DB: Postgres (Docker local / Neon cloud later)
+- DB: Postgres via **Neon** (free cloud) or Docker local if IT allows it  
 - Pay: Razorpay (mock locally when secret is `replace_me`)

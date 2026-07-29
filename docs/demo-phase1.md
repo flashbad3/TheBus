@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-1. `docker compose up -d db` (or any Postgres matching `.env`)
+1. `Create Neon DB` / set `DATABASE_URL` in `.env` (see [NEON-SETUP.md](NEON-SETUP.md); Docker compose is commented out)
 2. Backend venv + `alembic upgrade head`
 3. `python -m scripts.import_transit --dir config/bengaluru`
 4. `uvicorn app.main:app --reload` from `backend/`

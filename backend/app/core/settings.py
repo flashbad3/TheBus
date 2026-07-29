@@ -4,9 +4,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Prefer backend/.env; also accept repo-root .env when cwd is backend/
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
-    database_url: str = "postgresql+psycopg://thebus:thebus@localhost:5432/thebus"
+    # Default is a Neon-style placeholder. Set real DATABASE_URL in .env
+    # (Docker local Postgres is optional — see docs/NEON-SETUP.md).
+    database_url: str = (
+        "postgresql+psycopg://USER:PASSWORD@ep-xxxx.region.aws.neon.tech/neondb?sslmode=require"
+    )
     jwt_secret: str = "dev-change-me-local-only"
     jwt_algorithm: str = "HS256"
     ticket_hmac_secret: str = "dev-ticket-hmac-change-me"

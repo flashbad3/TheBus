@@ -2,13 +2,76 @@
 
 This document is for you if you are new to Python / FastAPI. It explains:
 
+0. **Foundations: Postgres + Docker + Neon** (read this first if those words are confusing)  
 1. What changed and why  
 2. Which files were created  
 3. How the FastAPI backend is layered (block by block)  
 4. Alembic schema  
 5. Mock Razorpay  
 6. Android modules and Web PWA  
-7. How to run locally and **test every API in Bruno**
+7. How to run locally (**Neon + venv + load data + start API**) and **test every API in Bruno**
+
+---
+
+## 0. Foundations: Postgres, Docker, and Neon (read first)
+
+These show up early (`DATABASE_URL`, `docker-compose.yml`). They are **different tools**.
+
+### What is Postgres?
+
+**Postgres** (PostgreSQL) is a **relational database** — software that stores data in tables (rows and columns) and lets the app query it with SQL.
+
+Think of it as TheBus’s **long-term memory**. When the FastAPI server restarts, or a phone reconnects later, tickets and fares are still there because they live in Postgres — not only in app RAM.
+
+| Data in Postgres | Why TheBus needs it |
+|------------------|---------------------|
+| Stops, routes, buses, fares | Pricing and “which bus am I on?” |
+| Users, journeys, tickets | Current / Past tickets |
+| Payments | Link Razorpay orders to journeys |
+
+Apps (Android / Web) **never** talk to Postgres directly. Flow:
+
+```text
+Rider phone  →  FastAPI  →  Postgres (Neon cloud or local)
+```
+
+**Why not Excel / a JSON file?** Multiple users need the same truth at once; relations matter (ticket → journey → legs → stops).
+
+Amounts are **integer paise** (₹25 = `2500`), never floats.
+
+### What is Docker? (optional — may be blocked)
+
+**Docker** is a way to run programs in a small isolated box called a **container**. Docker is **not** the database; it was only a convenient way to run Postgres on your laptop.
+
+On many **company PCs**, Docker Desktop is **blocked by group policy**. That is OK for TheBus.
+
+### Current approach: Neon (free cloud Postgres)
+
+**Neon** hosts Postgres for you in the cloud (free tier). Your laptop runs only FastAPI; the DB lives on Neon.
+
+```text
+┌─ your PC ──────────────┐         ┌─ internet ─────────────┐
+│  Bruno / browser       │         │                        │
+│         ▼              │         │                        │
+│  FastAPI :8000  ───────┼────────►│  Neon Postgres         │
+│  (reads DATABASE_URL)  │         │  (stops, tickets, …)   │
+└────────────────────────┘         └────────────────────────┘
+```
+
+**How to connect:** see **[NEON-SETUP.md](NEON-SETUP.md)** (create project → copy URL → change to `postgresql+psycopg://` → put in `.env`).
+
+`docker-compose.yml` is **fully commented out** so nobody accidentally depends on Docker while it is blocked.
+
+| Piece | Role |
+|-------|------|
+| Neon | The actual database (cloud) |
+| `.env` → `DATABASE_URL` | Password/address so FastAPI can reach Neon |
+| `settings.py` / `db.py` | Load URL and open DB sessions |
+| `docker-compose.yml` | Disabled (commented) until IT allows Docker |
+
+### If Docker is allowed later
+
+Uncomment `docker-compose.yml`, run `docker compose up -d db`, and point `DATABASE_URL` at `localhost:5432`. Same app code — only the URL changes.
 
 ---
 
@@ -62,8 +125,8 @@ Repo copies: local `c:\TheBus` and GitHub `https://github.com/flashbad3/TheBus.g
 
 | File | Why it exists |
 |------|----------------|
-| `docker-compose.yml` | Runs local Postgres (`thebus`/`thebus` on port 5432) |
-| `.env.example` | Template for secrets — copy to `.env` (never commit `.env`) |
+| `docker-compose.yml` | **Commented out** (Docker blocked) — use Neon instead; see [NEON-SETUP.md](NEON-SETUP.md) |
+| `.env.example` | Template for secrets — copy to `.env` + `backend/.env` (never commit `.env`) |
 | `.gitignore` | Keeps secrets, `node_modules`, `.venv`, `.tools` out of git |
 | `.github/workflows/backend-ci.yml` | Auto-runs lint + tests on push/PR |
 
@@ -385,56 +448,126 @@ Env override: `VITE_API_BASE=http://127.0.0.1:8000/api/v1`
 
 ---
 
-## 9. How to run the API locally (before Bruno)
+## 9. How to run the API locally (Neon + Bruno cheat sheet)
+
+Use this section every day. Extra Neon account detail: [NEON-SETUP.md](NEON-SETUP.md).
 
 ### 9.1 Prerequisites
 
-- Docker Desktop (for Postgres) **or** any local Postgres matching `.env`
-- Python 3.11+ with `pip`
+- Neon project created; `DATABASE_URL` set in `.env` (see §9.2)
+- Python installed (3.12+ preferred; 3.14 works with binary wheels)
 - Bruno app installed
+- Docker is **not** required (`docker-compose.yml` is commented out)
 
-### 9.2 Steps
+### 9.2 One-time: connect Neon to the code (`.env`)
+
+1. In Neon Dashboard, copy the connection string, e.g.  
+   `postgresql://neondb_owner:...@ep-xxxx....neon.tech/neondb?sslmode=require`
+2. Change the start to **`postgresql+psycopg://`** (keep `?sslmode=require`)
+3. Save it locally (never commit `.env`):
 
 ```powershell
-# 1) Postgres
 cd c:\TheBus
-docker compose up -d db
-
-# 2) Env
 copy .env.example .env
-
-# 3) Backend deps
-cd backend
-python -m venv .venv
-.\.venv\Scripts\activate
-pip install -r requirements.txt
-
-# 4) Tables
-alembic upgrade head
-
-# 5) Seed Bengaluru demo data
-cd ..
-$env:PYTHONPATH="c:\TheBus\backend"
-python scripts\import_transit.py --dir config\bengaluru
-
-# 6) Start API
-cd backend
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+copy .env backend\.env
+# Edit BOTH files — set:
+# DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST/neondb?sslmode=require
 ```
 
-Check:
+How the code uses it:
 
-- Browser: http://127.0.0.1:8000/health → `{"status":"ok"}`
-- Interactive docs: http://127.0.0.1:8000/docs (Swagger UI — great for learning)
+```text
+.env DATABASE_URL  →  settings.py  →  db.py (SQLAlchemy)  →  Neon
+```
 
-### 9.3 Automated tests (no Bruno needed)
+### 9.3 Activate the Python environment
 
 ```powershell
 cd c:\TheBus\backend
+
+# First time only — create venv + install packages
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -U pip
+pip install -r requirements.txt
+
+# Every later session — only activate:
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+```
+
+You should see `(.venv)` at the start of the PowerShell prompt.
+
+**Python 3.14 note (company PC):** if `pip install -r requirements.txt` fails building `pydantic-core`, use:
+
+```powershell
+pip install --only-binary=:all: "fastapi>=0.115" "uvicorn[standard]>=0.34" "sqlalchemy>=2.0.36" "alembic>=1.14" "psycopg[binary]>=3.2.3" "pydantic>=2.11" "pydantic-settings>=2.6" "python-jose[cryptography]>=3.3.0" "httpx>=0.28" "razorpay>=1.4.2" "python-multipart>=0.0.20" "pytest>=8.3" "pytest-asyncio>=0.24" "aiosqlite>=0.20" "greenlet>=3.2"
+```
+
+### 9.4 Load tables into Neon (Alembic)
+
+Creates empty tables (`stops`, `buses`, `journeys`, `tickets`, …) on Neon:
+
+```powershell
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+alembic upgrade head
+```
+
+Expect: `Running upgrade -> 0001_initial`.  
+Re-run only after a **new/empty** Neon database or new migrations.
+
+### 9.5 Load demo data into Neon (CSV import)
+
+Fills tables from `config\bengaluru\*.csv` (bus `DEMO001`, stops, fares):
+
+```powershell
+cd c:\TheBus
+.\backend\.venv\Scripts\activate
+$env:PYTHONPATH="c:\TheBus\backend"
+python scripts\import_transit.py --dir config\bengaluru
+```
+
+Expect something like:
+
+```text
+{'config_version': 1, 'row_counts': {'stops': 3, 'routes': 1, 'buses': 1, 'fares': 3, ...}}
+```
+
+### 9.6 Start the API server
+
+```powershell
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Leave this window open. Ready when you see `Uvicorn running on http://127.0.0.1:8000`.
+
+| Check | URL |
+|-------|-----|
+| Health | http://127.0.0.1:8000/health → `{"status":"ok"}` |
+| Swagger docs | http://127.0.0.1:8000/docs |
+
+### 9.7 Daily shortcut (after one-time setup)
+
+```powershell
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Only re-run `alembic` / `import_transit` if you wiped Neon or changed CSVs.
+
+### 9.8 Automated tests (no Bruno / no Neon needed)
+
+```powershell
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
 pytest -q
 ```
 
-Tests use **in-memory SQLite** and mock Razorpay — they do not need Docker.
+Tests use **in-memory SQLite** and mock Razorpay.
 
 ---
 
@@ -442,12 +575,27 @@ Tests use **in-memory SQLite** and mock Razorpay — they do not need Docker.
 
 [Bruno](https://www.usebruno.com/) is like Postman: you send HTTP requests and inspect JSON.
 
+**Before Bruno:** API must be running (§9.6). Auth can stay **No Auth** (API auto-uses the `demo` user).
+
+### 10.0 Quick Bruno checklist
+
+| # | Method | URL | Expect |
+|---|--------|-----|--------|
+| 0 | GET | `http://127.0.0.1:8000/health` | `{"status":"ok"}` |
+| 1 | GET | `http://127.0.0.1:8000/api/v1/buses/DEMO001/context?lat=12.9767&lng=77.5713` | boarding + destinations from Neon |
+| 2 | POST | `http://127.0.0.1:8000/api/v1/journeys` | journey + Razorpay order (mock) |
+| 3 | POST | `http://127.0.0.1:8000/api/v1/payments/confirm` | ticket issued |
+| 4 | GET | `http://127.0.0.1:8000/api/v1/tickets?scope=current` | current tickets |
+
+If you see `connect ECONNREFUSED 127.0.0.1:8000` → start uvicorn (§9.6). That is not a Neon or Auth problem.
+
 ### 10.1 Create a collection
 
 1. Open Bruno → **Create Collection** → name it `TheBus Local`
 2. Set collection variable:
    - `baseUrl` = `http://127.0.0.1:8000`
-3. Optional vars you will fill during the flow:
+3. Auth tab: **No Auth**
+4. Optional vars you will fill during the flow:
    - `busCode` = `DEMO001`
    - `fromStopId` = *(paste later)*
    - `toStopId` = *(paste later)*
@@ -462,15 +610,17 @@ Tests use **in-memory SQLite** and mock Razorpay — they do not need Docker.
 |-------|-------|
 | Method | GET |
 | URL | `{{baseUrl}}/health` |
+| Auth | No Auth |
 
 Expect: `200` and `{"status":"ok"}`.
 
-### 10.3 Request 1 — Bus context
+### 10.3 Request 1 — Bus context (reads Neon)
 
 | Field | Value |
 |-------|-------|
 | Method | GET |
 | URL | `{{baseUrl}}/api/v1/buses/{{busCode}}/context?lat=12.9767&lng=77.5713` |
+| Auth | No Auth |
 
 Expect JSON like:
 
@@ -489,6 +639,8 @@ Expect JSON like:
 
 - `boarding_stop.id` → `fromStopId`
 - last destination `stop.id` → `toStopId` (Electronic City = ₹25)
+
+This proves: **Bruno → FastAPI → Neon** is working.
 
 ### 10.4 Request 2 — Create journey (starts payment)
 
@@ -676,7 +828,7 @@ That is why ticket responses always include `legs[]` even when length is 1.
 
 | Mistake | Fix |
 |---------|-----|
-| API 500 / DB connection error | Start Docker Postgres; check `DATABASE_URL` in `.env` |
+| API 500 / DB connection error | Check `DATABASE_URL` in `.env` (Neon URL + `postgresql+psycopg://` + `sslmode=require`); see [NEON-SETUP.md](NEON-SETUP.md) |
 | Empty destinations | Run CSV import; use bus `DEMO001` |
 | Confirm 400 bad signature | Recompute HMAC with exact `order_id` and `payment_id` and key `replace_me` |
 | Web blocked by CORS | API must allow `http://localhost:5173` (already in `.env.example`) |

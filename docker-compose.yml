@@ -1,19 +1,30 @@
-services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: thebus
-      POSTGRES_PASSWORD: thebus
-      POSTGRES_DB: thebus
-    ports:
-      - "5432:5432"
-    volumes:
-      - thebus_pg:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U thebus -d thebus"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+# =============================================================================
+# DISABLED for company PCs where Docker Desktop is blocked by group policy.
+# TheBus does NOT need Docker to run — use free Neon Postgres instead.
+#
+# Setup guide: docs/NEON-SETUP.md
+# Put your Neon URL in .env as DATABASE_URL (see .env.example).
+#
+# If IT later allows Docker Desktop, you may uncomment the block below and run:
+#   docker compose up -d db
+# =============================================================================
 
-volumes:
-  thebus_pg:
+# services:
+#   db:
+#     image: postgres:16-alpine
+#     environment:
+#       POSTGRES_USER: thebus
+#       POSTGRES_PASSWORD: thebus
+#       POSTGRES_DB: thebus
+#     ports:
+#       - "5432:5432"
+#     volumes:
+#       - thebus_pg:/var/lib/postgresql/data
+#     healthcheck:
+#       test: ["CMD-SHELL", "pg_isready -U thebus -d thebus"]
+#       interval: 5s
+#       timeout: 5s
+#       retries: 10
+#
+# volumes:
+#   thebus_pg:
