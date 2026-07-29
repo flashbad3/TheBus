@@ -51,6 +51,8 @@ One-time setup (Neon, venv, CSV import) is in **§9** below. Full API request/re
 
 **Where Python scripts are explained:** **§3.10** · **§3.11** (screen → API → Python) · [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md).  
 
+**Beginner deep dive (line-by-line Python + FastAPI + DB + UI):** [BEGINNER-PYTHON-FASTAPI-GUIDE.md](BEGINNER-PYTHON-FASTAPI-GUIDE.md).  
+
 **Where website code is explained (button → API):** **§8 Webpage development** · [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md).
 
 ---
@@ -1939,6 +1941,7 @@ That is why ticket responses always include `legs[]` even when length is 1.
 | [01-vision-and-scope.md](01-vision-and-scope.md) | Product principles |
 | [03-lld-phase1.md](03-lld-phase1.md) | Schema + NFC + payment LLD |
 | [03-lld-phase2.md](03-lld-phase2.md) | Google plan + multi-leg |
+| [BEGINNER-PYTHON-FASTAPI-GUIDE.md](BEGINNER-PYTHON-FASTAPI-GUIDE.md) | **Start here if new to Python/FastAPI/DB/UI** — line-by-line + screens |
 | [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §8 | **Webpage development** — button click → `api.ts` → HTTP |
 | [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md) | Short website click→API map |
 | [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §3.10 | **Every Python file / function** |
