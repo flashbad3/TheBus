@@ -9,7 +9,8 @@ This document is for you if you are new to Python / FastAPI. It explains:
 3. How the FastAPI backend is layered (block by block)  
 4. Alembic schema  
 5. Mock Razorpay  
-6. Android modules and Web PWA (**login page**)  
+6. Android modules and Web PWA  
+6b. **§8 Webpage development** — each page, button click → `api.ts` → HTTP API (line-by-line)  
 7. How to run locally (**Neon + CSV import + restart server**) and **test every API in Bruno**  
 8. **Complete API catalog** (params, responses, owning Python files)  
 9. **Activate Razorpay** (test → live, pay QR → ticket QR)  
@@ -48,7 +49,9 @@ Then open **http://127.0.0.1:5173/login**.
 
 One-time setup (Neon, venv, CSV import) is in **§9** below. Full API request/response + which `.py` file handles each call is in **§11** and [04-api-contract.md](04-api-contract.md).  
 
-**Where Python scripts are explained:** **§3.10** (every `.py` file) · **§3.11** (screen → API → Python from login to ticket QR) · also [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md).
+**Where Python scripts are explained:** **§3.10** · **§3.11** (screen → API → Python) · [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md).  
+
+**Where website code is explained (button → API):** **§8 Webpage development** · [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md).
 
 ---
 
@@ -617,8 +620,8 @@ JWT is stored in `localStorage` (`thebus_access_token`). Every later booking/tic
 
 | User action | Web | HTTP API | Python chain |
 |-------------|-----|----------|--------------|
-| Tab **Current** | `api.tickets("current")` | `GET /api/v1/tickets?scope=current` | `tickets.py` → `TicketService.list_tickets` → `TicketRepository.list_for_user` JOIN `journeys` WHERE `user_id = me` AND still valid |
-| Tab **Past** | `api.tickets("past")` | `GET /api/v1/tickets?scope=past` | Same list filter for used/expired |
+| Tab **Current** | `api.tickets("current")` | `GET /api/v1/tickets?scope=current` | `tickets.py` → `list_for_user` → **only the latest** ticket by `booked_at` |
+| Tab **Past** | `api.tickets("past")` | `GET /api/v1/tickets?scope=past` | same list → **all** tickets for this user (purchase history), each with `booked_at` stamp |
 
 ##### Screen 5 — Profile (`/profile`)
 
@@ -867,26 +870,293 @@ Emulator API base URL default: `http://10.0.2.2:8000/api/v1/`
 
 ---
 
-## 8. Web PWA (`web/`)
+## 8. Webpage development (`web/`) — click → API (line by line)
 
-| Piece | Role |
-|-------|------|
-| Vite + React | Fast frontend tooling |
-| `vite-plugin-pwa` | Service worker / installable shell |
-| `src/api.ts` | `fetch` wrappers + mock HMAC confirm |
-| `src/App.tsx` | Routes: `/`, `/plan`, `/tickets`, `/ticket` — bus dropdown + From/To + pay |
-| Deep link | `/plan?from=lat,lng&to=lat,lng` |
+This topic explains **how the website is built** and **exactly how a button click becomes an API call**.  
+Companion copy: [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md). Screen↔Python map: [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md).
 
-**Login / open URL:** http://127.0.0.1:5173 (API must already be on `:8000`).
+### 8.0 File map (what each web file does)
+
+| File | Role |
+|------|------|
+| `web/index.html` | Shell page with empty `<div id="root">`; loads `/src/main.tsx` |
+| `web/src/main.tsx` | Boots React, wraps app in `BrowserRouter`, imports CSS |
+| `web/src/App.tsx` | **All pages** (Login, Home, Plan, Tickets, Ticket, Profile) + routes + bottom nav |
+| `web/src/api.ts` | **All HTTP calls** — `fetch` to FastAPI; attaches JWT; exports `api.*` helpers |
+| `web/src/styles.css` | Colors, layout, buttons, ticket stamp |
+| `web/vite.config.ts` | Dev server port 5173 + PWA plugin |
+| `web/package.json` | React, React Router, Vite scripts |
 
 ```powershell
 cd c:\TheBus\web
 npm install
 npm run dev -- --host 127.0.0.1 --port 5173
-# open http://127.0.0.1:5173
+# open http://127.0.0.1:5173/login   (API must be on :8000)
 ```
 
-Env override: `$env:VITE_API_BASE="http://127.0.0.1:8000/api/v1"`
+### 8.1 How a click becomes an API call (the golden path)
+
+```text
+User clicks a <button> / submits a <form>
+        │
+        ▼
+App.tsx handler  e.g. onClick={() => pay(stopId)}  or  onSubmit={onSubmit}
+        │
+        ▼
+await api.someMethod(...)     ← defined in api.ts
+        │
+        ▼
+req("/path", { method, body })   ← private helper in api.ts
+        │
+        ▼
+fetch("http://127.0.0.1:8000/api/v1" + path, {
+        headers: { Content-Type, Authorization: Bearer <token> },
+        ...
+      })
+        │
+        ▼
+FastAPI (Python) router → service → Neon
+        │
+        ▼
+JSON response → App.tsx setState / navigate to next page
+```
+
+**There is no magic:** React event → your function → `api.ts` → browser `fetch` → Python.
+
+### 8.2 Boot: `index.html` + `main.tsx`
+
+**`index.html`**
+- Creates `<div id="root"></div>` — React will paint inside this box.
+- `<script type="module" src="/src/main.tsx">` starts the app (Vite serves it).
+
+**`main.tsx` (conceptually line by line)**
+
+| Line idea | Meaning |
+|-----------|---------|
+| `import { BrowserRouter }` | Enables URLs like `/login`, `/tickets` without full page reload |
+| `import { App } from "./App"` | The real UI |
+| `import "./styles.css"` | Global styles |
+| `createRoot(...).render(...)` | Mount React into `#root` |
+| `<BrowserRouter><App /></BrowserRouter>` | App can use `useNavigate`, `<Route>`, `<NavLink>` |
+
+### 8.3 Shared HTTP layer: `api.ts` (read this first)
+
+#### Base URL + session keys
+
+```ts
+const API = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
+const TOKEN_KEY = "thebus_access_token";
+const PROFILE_KEY = "thebus_profile";
+```
+
+- Every request goes to `API + path` (e.g. `/buses` → `http://127.0.0.1:8000/api/v1/buses`).
+- After login, JWT is saved in `localStorage` under `TOKEN_KEY`.
+
+#### Session helpers
+
+| Function | What it does |
+|----------|--------------|
+| `getAccessToken()` | Read JWT from `localStorage` |
+| `setSession(token, profile)` | Save JWT + profile JSON |
+| `clearSession()` | Logout (remove both keys) |
+| `isLoggedIn()` | `true` if a token exists |
+
+#### The one real network function: `req`
+
+```ts
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAccessToken();
+  const headers = { "Content-Type": "application/json", ... };
+  if (token) headers.Authorization = `Bearer ${token}`;   // ← how login “sticks”
+  const res = await fetch(`${API}${path}`, { ...init, headers });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+```
+
+| Step | Meaning |
+|------|---------|
+| Build headers | Always JSON; add Bearer if logged in |
+| `fetch(...)` | Browser HTTP to FastAPI |
+| `!res.ok` | 4xx/5xx → throw (App shows error) |
+| `res.json()` | Parse body into TypeScript type `T` |
+
+#### Public `api` object (what pages call)
+
+| `api` method | HTTP | Triggered from |
+|--------------|------|----------------|
+| `login(user, pass)` | `POST /auth/login` | Login **Sign in** |
+| `me()` | `GET /auth/me` | Login after success; Profile load |
+| `listBuses()` | `GET /buses` | Home page load (`useEffect`) |
+| `busStops(code)` | `GET /buses/{code}/stops` | **Load route** / bus change |
+| `busContext(code, opts)` | `GET /buses/{code}/context?...` | After From chosen |
+| `createJourney(body)` | `POST /journeys` | Tap a **To** fare button |
+| `confirm(journey, order, …)` | `POST /payments/confirm` | Right after createJourney (mock or Razorpay) |
+| `tickets(scope)` | `GET /tickets?scope=` | My Tickets tabs |
+| `plan(...)` | `POST /journeys/plan` | Plan page button / deep link |
+| `createPlanJourney(...)` | `POST /journeys` (source=plan) | Plan **Pay cumulative** |
+
+`confirm` also builds a **mock HMAC** when Razorpay is not configured (`mockSignature` using Web Crypto), then POSTs that signature to the API.
+
+### 8.4 Router shell: `App()` at bottom of `App.tsx`
+
+| Piece | Meaning |
+|-------|---------|
+| `isLoggedIn()` | Decide whether to show bottom nav |
+| `<Routes>` | URL → page component |
+| `/login` → `<Login />` | Public |
+| `/`, `/plan`, `/tickets`, `/ticket`, `/profile` | Wrapped in `<RequireAuth>` |
+| `RequireAuth` | If no token → `<Navigate to="/login" />` |
+| `<nav>` with `<NavLink>` | Bottom bar links (Home / Plan / Tickets / Profile) |
+
+**NavLink does not call the API** — it only changes the URL; the page’s `useEffect` or buttons call `api.*`.
+
+---
+
+### 8.5 Page: Login (`/login`)
+
+**UI:** username + password inputs, **Sign in** button (form submit).
+
+| Code | What happens |
+|------|----------------|
+| `useState("")` for username/password | Controlled inputs — typing updates React state |
+| `onChange={(e) => setUsername(e.target.value)}` | Every keystroke updates state |
+| `<form onSubmit={onSubmit}>` | **Sign in** (`type="submit"`) fires `onSubmit` |
+| `e.preventDefault()` | Stop browser full-page form POST |
+| `await api.login(username, password)` | → `POST /api/v1/auth/login` → saves JWT |
+| `await api.me()` | → `GET /api/v1/auth/me` with Bearer |
+| `setSession(...)` | Refresh stored profile |
+| `nav("/", { replace: true })` | Go to Home |
+
+**Click chain:** Sign in → `onSubmit` → `api.login` → `req("/auth/login", { method:"POST", body })` → `fetch` → Python `auth.py`.
+
+---
+
+### 8.6 Page: Home (`/`) — book a ticket
+
+**State variables**
+
+| State | Purpose |
+|-------|---------|
+| `buses` | Dropdown options from API |
+| `code` | Selected bus code |
+| `stops` / `fromId` | From-stop picker |
+| `ctx` | Context JSON (destinations + fares) |
+| `loading` / `err` / `payHint` | UI feedback |
+
+**A) Page load (no button) — `useEffect(() => { ... }, [])`**
+
+```ts
+api.listBuses().then((r) => { setBuses(r.buses); setCode(...); })
+```
+
+→ `GET /api/v1/buses` as soon as Home mounts.
+
+**B) Bus dropdown / Load route button**
+
+```tsx
+<select onChange={(e) => { setCode(e.target.value); void loadBus(e.target.value); }}>
+<button onClick={() => loadBus()}>Load route</button>
+```
+
+`loadBus` does:
+
+1. `api.busStops(busCode)` → `GET /buses/{code}/stops`
+2. `setStops(...)`
+3. `api.busContext(busCode, { boardingStopId: first })` → `GET /buses/{code}/context?boarding_stop_id=`
+4. `setCtx(...)` so **To** buttons appear
+
+**C) From dropdown**
+
+```tsx
+<select onChange={(e) => void onFromChange(e.target.value)}>
+```
+
+`onFromChange` → `api.busContext(code, { boardingStopId: id })` again (new destinations).
+
+**D) Tap a To fare (the pay button)**
+
+```tsx
+<button onClick={() => void pay(d.stop.id)}>
+  <span>{d.stop.name}</span><span>{d.amount_display}</span>
+</button>
+```
+
+`pay(toId)` line-by-line:
+
+| Step | Code | API |
+|------|------|-----|
+| 1 | `api.createJourney({ bus_code, from_stop_id, to_stop_id })` | `POST /journeys` |
+| 2a | if `payment_mode === "razorpay"` → `openRazorpayCheckout(...)` | (Checkout.js UI) |
+| 2b | then `api.confirm(journey_id, orderId, { paymentId, signature })` | `POST /payments/confirm` |
+| 3 | else mock: `api.confirm(journey_id, order_id)` | `POST /payments/confirm` (mock HMAC) |
+| 4 | `nav("/ticket", { state: t })` | no API — pass ticket JSON to next page |
+
+---
+
+### 8.7 Page: Ticket QR (`/ticket`)
+
+| Piece | Meaning |
+|-------|---------|
+| `useLocation().state` | Ticket object passed from `pay()` / Plan checkout |
+| `sessionStorage` | Backup if you refresh |
+| `ticketQrImageUrl(qr_payload)` | Builds QR image URL (external QR server) |
+| `formatPurchasedAt(booked_at)` | Purchase date/time stamp |
+| **No button API** | Data already arrived from confirm |
+
+---
+
+### 8.8 Page: My Tickets (`/tickets`)
+
+| Code | What happens |
+|------|----------------|
+| `useState("current" \| "past")` | Which tab |
+| `useEffect(..., [tab])` | When tab changes → fetch |
+| `api.tickets(tab)` | `GET /tickets?scope=current` or `past` |
+| Current / Past buttons | `onClick={() => setTab("current")}` — **only changes state**; `useEffect` triggers the API |
+| Render cards | `ticket_number`, amount, status, **Purchased** stamp |
+
+**Current** = latest purchase only · **Past** = all purchases (backend rule).
+
+---
+
+### 8.9 Page: Profile (`/profile`)
+
+| Code | API |
+|------|-----|
+| `useEffect` → `api.me()` | `GET /auth/me` |
+| **Log out** `onClick={logout}` | **No API** — `clearSession()` + `nav("/login")` |
+
+---
+
+### 8.10 Page: Plan (`/plan`)
+
+| Code | API |
+|------|-----|
+| Deep link `?from=lat,lng&to=lat,lng` in `useEffect` | `POST /journeys/plan` via `api.plan` |
+| Button **Plan Majestic → Electronic City** → `runDefault()` | same `api.plan` |
+| **Pay cumulative** → `checkout()` | `api.createPlanJourney` → `POST /journeys` then `api.confirm` → `POST /payments/confirm` → navigate `/ticket` |
+
+---
+
+### 8.11 Cheat sheet: button / event → API
+
+| Page | User action | Handler in `App.tsx` | `api.ts` call | HTTP |
+|------|-------------|----------------------|---------------|------|
+| Login | Sign in | `onSubmit` | `login` + `me` | `POST /auth/login`, `GET /auth/me` |
+| Home | (auto) open page | `useEffect` | `listBuses` | `GET /buses` |
+| Home | Load route / change bus | `loadBus` | `busStops` + `busContext` | `GET .../stops`, `GET .../context` |
+| Home | Change From | `onFromChange` | `busContext` | `GET .../context` |
+| Home | Tap To fare | `pay` | `createJourney` + `confirm` | `POST /journeys`, `POST /payments/confirm` |
+| Tickets | Current / Past | `setTab` → `useEffect` | `tickets(scope)` | `GET /tickets?scope=` |
+| Profile | (auto) open | `useEffect` | `me` | `GET /auth/me` |
+| Profile | Log out | `logout` | — | — |
+| Plan | Plan button | `runDefault` | `plan` | `POST /journeys/plan` |
+| Plan | Pay cumulative | `checkout` | `createPlanJourney` + `confirm` | `POST /journeys`, `POST /payments/confirm` |
+
+### 8.12 Styles (`styles.css`)
+
+Not APIs — visual only: green theme, `.shell` width, `.nav` bottom bar, `.card`, `.fare-btn`, `.ticket-stamp`, `.ticket-qr`.
 
 ---
 
@@ -1313,9 +1583,9 @@ Razorpay backup when confirm never runs.
 | | |
 |--|--|
 | **Router** | `routers/tickets.py` → `list_tickets` |
-| **Processing** | `TicketService.list_tickets` |
-| **Query** | `scope=current` \| `scope=past` (**required**) |
-| **Response** | `TicketOut[]` |
+| **Processing** | `TicketService.list_tickets` → `TicketRepository.list_for_user` |
+| **Query** | `scope=current` → **only the user's latest purchase** (max 1) · `scope=past` → **all purchases** for that user |
+| **Response** | `TicketOut[]` including `booked_at` (purchase date/time stamp) and `valid_until` |
 
 ---
 
@@ -1669,6 +1939,8 @@ That is why ticket responses always include `legs[]` even when length is 1.
 | [01-vision-and-scope.md](01-vision-and-scope.md) | Product principles |
 | [03-lld-phase1.md](03-lld-phase1.md) | Schema + NFC + payment LLD |
 | [03-lld-phase2.md](03-lld-phase2.md) | Google plan + multi-leg |
+| [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §8 | **Webpage development** — button click → `api.ts` → HTTP |
+| [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md) | Short website click→API map |
 | [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §3.10 | **Every Python file / function** |
 | [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §3.11 | **Screen → API → Python** (login → ticket) |
 | [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md) | Same end-to-end flow (short standalone) |

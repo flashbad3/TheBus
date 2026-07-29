@@ -39,4 +39,4 @@ Then browse to **http://127.0.0.1:5173/login**.
 4. Pay (mock or Razorpay) — payment row stores `user_id`  
 5. **Tickets** tab: `GET /tickets?scope=current|past` for that user  
 
-API params / responses / Python owners: [docs/LEARNING-GUIDE.md](../docs/LEARNING-GUIDE.md) §3.10–§3.11 · [docs/SCREEN-TO-API-FLOW.md](../docs/SCREEN-TO-API-FLOW.md) · [docs/04-api-contract.md](../docs/04-api-contract.md).
+API params / responses / Python owners: [docs/LEARNING-GUIDE.md](../docs/LEARNING-GUIDE.md) §3.10–§3.11 · §8 (webpage) · [docs/WEBPAGE-DEVELOPMENT.md](../docs/WEBPAGE-DEVELOPMENT.md) · [docs/SCREEN-TO-API-FLOW.md](../docs/SCREEN-TO-API-FLOW.md) · [docs/04-api-contract.md](../docs/04-api-contract.md).
