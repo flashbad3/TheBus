@@ -15,7 +15,11 @@ class UserRepository:
     def get_by_phone(self, phone: str) -> User | None:
         return self.db.query(User).filter(User.phone == phone).one_or_none()
 
+    def get_by_username(self, username: str) -> User | None:
+        return self.db.query(User).filter(User.username == username).one_or_none()
+
     def get_or_create_by_phone(self, phone: str) -> User:
+        """Phone-only helper (Bruno). Does not set username/password."""
         user = self.get_by_phone(phone)
         if user:
             return user

@@ -15,9 +15,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-api = FastAPI()
-# mount under /api/v1 via include with prefix on main
-
 
 @app.get("/health")
 def health() -> dict:

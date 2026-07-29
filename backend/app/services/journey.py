@@ -75,6 +75,7 @@ class JourneyService:
         self.payments.add(
             Payment(
                 journey_id=journey.id,
+                user_id=user_id,
                 razorpay_order_id=order["id"],
                 amount_paise=fare.amount_paise,
                 status=PaymentStatus.CREATED.value,
@@ -127,6 +128,7 @@ class JourneyService:
         self.payments.add(
             Payment(
                 journey_id=journey.id,
+                user_id=user_id,
                 razorpay_order_id=order["id"],
                 amount_paise=total_amount_paise,
                 status=PaymentStatus.CREATED.value,

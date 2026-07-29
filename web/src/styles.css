@@ -45,3 +45,13 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .ticket-qr {
   display: block; margin: 0.75rem auto; background: #fff; padding: 0.5rem; border-radius: 8px;
 }
+.login-page { max-width: 420px; margin: 2rem auto; }
+.login-card { margin-top: 1rem; }
+.err { color: #ff8a80; font-size: 0.9rem; }
+.fare-btn {
+  display: flex; justify-content: space-between; width: 100%;
+  background: transparent; color: var(--fg); border: none; border-bottom: 1px solid #1b4332;
+  border-radius: 0; text-align: left; font-weight: 500;
+}
+.fare-btn:hover { background: rgba(67, 160, 71, 0.12); }
+

@@ -10,10 +10,19 @@ Full beginner walkthrough: [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §11.
 
 ## Auth
 
-`Authorization: Bearer <jwt>` optional.  
-If omitted, `backend/app/core/security.py` → `get_current_user_id` creates/uses phone=`demo`.
+`Authorization: Bearer <jwt>` — web login stores this in `localStorage`.  
+`POST /api/v1/auth/login` with username/password from the `users` table (seeded via `config/demo_users.csv`).  
+`GET /api/v1/auth/me` returns the profile. Bearer JWT required for journeys/tickets.
 
-Optional token: `POST /api/v1/auth/token` with `{ "phone": "demo" }`.
+## User → payment → ticket mapping
+
+```text
+users.id
+  → journeys.user_id
+      → payments.user_id + payments.journey_id
+      → tickets.journey_id
+  → GET /tickets?scope=current|past  (JOIN tickets → journeys WHERE user_id = me)
+```
 
 ## Processing layers
 

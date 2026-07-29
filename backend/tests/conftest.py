@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import os
 from collections.abc import Generator
 from pathlib import Path
@@ -22,11 +23,20 @@ from app.core.db import Base, get_db
 from app.core.settings import get_settings
 from app.main import app
 from app.services.config_import import ConfigImportService
+from app.services.user_seed import seed_users_from_csv
 
 get_settings.cache_clear()
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config" / "bengaluru"
+USERS_CSV = ROOT / "config" / "demo_users.csv"
+
+
+def load_seed_login() -> tuple[str, str]:
+    """Read username/password from the same CSV used to seed the DB (not hardcoded)."""
+    with USERS_CSV.open(encoding="utf-8", newline="") as fh:
+        row = next(csv.DictReader(fh))
+    return row["username"].strip(), row["password"]
 
 
 @pytest.fixture()
@@ -70,4 +80,13 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
 @pytest.fixture()
 def seeded(db_session: Session) -> Session:
     ConfigImportService(db_session).import_dir(CONFIG_DIR, source="test")
+    seed_users_from_csv(db_session, USERS_CSV)
     return db_session
+
+
+@pytest.fixture()
+def auth_headers(client: TestClient, seeded: Session) -> dict[str, str]:
+    username, password = load_seed_login()
+    resp = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}

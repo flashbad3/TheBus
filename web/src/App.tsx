@@ -1,14 +1,145 @@
-import { NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
 import {
   api,
+  AuthProfile,
   BusContext,
   BusItem,
+  clearSession,
+  getStoredProfile,
+  isLoggedIn,
   openRazorpayCheckout,
   Plan,
+  setSession,
   Ticket,
   ticketQrImageUrl,
 } from "./api";
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  if (!isLoggedIn()) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function Login() {
+  const nav = useNavigate();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (isLoggedIn()) nav("/", { replace: true });
+  }, [nav]);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setLoading(true);
+    try {
+      const login = await api.login(username.trim(), password);
+      const profile = await api.me();
+      setSession(login.access_token, profile);
+      nav("/", { replace: true });
+    } catch (ex) {
+      setErr(String(ex));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="login-page">
+      <p className="brand">TheBus</p>
+      <p className="muted">Sign in with your account from the users table</p>
+      <form className="card login-card" onSubmit={onSubmit}>
+        <label htmlFor="username">Username</label>
+        <input
+          id="username"
+          autoComplete="username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          required
+        />
+        <label htmlFor="password">Password</label>
+        <input
+          id="password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+        {err && <p className="err">{err}</p>}
+        <button type="submit" disabled={loading}>
+          {loading ? "Signing in…" : "Sign in"}
+        </button>
+        <p className="muted">
+          Accounts are seeded into Neon from <code>config/demo_users.csv</code> — login checks the DB hash only.
+        </p>
+      </form>
+    </div>
+  );
+}
+
+function Profile() {
+  const nav = useNavigate();
+  const [profile, setProfile] = useState<AuthProfile | null>(getStoredProfile());
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .me()
+      .then((p) => {
+        setProfile(p);
+        const token = localStorage.getItem("thebus_access_token");
+        if (token) setSession(token, p);
+      })
+      .catch((e) => setErr(String(e)));
+  }, []);
+
+  function logout() {
+    clearSession();
+    nav("/login", { replace: true });
+  }
+
+  return (
+    <div>
+      <p className="brand">Profile</p>
+      <p className="muted">Dummy account stored in Neon `users` table (username + password hash)</p>
+      {err && <p className="err">{err}</p>}
+      {profile && (
+        <div className="card">
+          <div className="row">
+            <span>Name</span>
+            <span>{profile.display_name ?? "—"}</span>
+          </div>
+          <div className="row">
+            <span>Username</span>
+            <span>{profile.username ?? "—"}</span>
+          </div>
+          <div className="row">
+            <span>Email</span>
+            <span>{profile.email ?? "—"}</span>
+          </div>
+          <div className="row">
+            <span>Phone</span>
+            <span>{profile.phone ?? "—"}</span>
+          </div>
+          <div className="row">
+            <span>User id</span>
+            <span className="muted" style={{ fontSize: "0.75rem", wordBreak: "break-all" }}>
+              {profile.user_id}
+            </span>
+          </div>
+          {profile.bio && <p className="muted">{profile.bio}</p>}
+        </div>
+      )}
+      <button type="button" onClick={logout}>
+        Log out
+      </button>
+    </div>
+  );
+}
 
 function Home() {
   const [buses, setBuses] = useState<BusItem[]>([]);
@@ -21,6 +152,7 @@ function Home() {
   const [loading, setLoading] = useState(false);
   const [payHint, setPayHint] = useState<string | null>(null);
   const nav = useNavigate();
+  const profile = getStoredProfile();
 
   useEffect(() => {
     api
@@ -114,7 +246,9 @@ function Home() {
   return (
     <div>
       <p className="brand">TheBus</p>
-      <p className="muted">Select bus → From → To → pay (Checkout QR when Razorpay keys set)</p>
+      <p className="muted">
+        Hi {profile?.display_name ?? profile?.username ?? "rider"} — bus → From → To → pay
+      </p>
       <label className="muted" htmlFor="bus-code">
         Bus code
       </label>
@@ -125,50 +259,48 @@ function Home() {
           setCode(e.target.value);
           void loadBus(e.target.value);
         }}
-        disabled={loading || buses.length === 0}
       >
-        {buses.length === 0 && <option value="">Loading buses…</option>}
         {buses.map((b) => (
           <option key={b.bus_code} value={b.bus_code}>
-            {b.bus_code} — {b.route.code} {b.route.name}
+            {b.bus_code} · {b.route.code}
           </option>
         ))}
       </select>
-      <button type="button" onClick={() => loadBus()} disabled={loading || !code.trim()}>
+      <button type="button" onClick={() => loadBus()} disabled={loading || !code}>
         Load route
       </button>
-      {err && <p className="muted">{err}</p>}
-      {payHint && <p className="muted">{payHint}</p>}
+      {routeLabel && <p className="muted">{routeLabel}</p>}
       {stops.length > 0 && (
-        <div className="card">
-          <div className="muted">{routeLabel}</div>
+        <>
           <label className="muted" htmlFor="from-stop">
-            From (current / boarding)
+            From
           </label>
-          <select id="from-stop" value={fromId} onChange={(e) => onFromChange(e.target.value)} disabled={loading}>
+          <select id="from-stop" value={fromId} onChange={(e) => void onFromChange(e.target.value)}>
             {stops.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.sequence != null ? `${s.sequence}. ` : ""}
                 {s.name}
               </option>
             ))}
           </select>
-          {ctx && (
-            <>
-              <p className="muted" style={{ marginTop: 12 }}>
-                To (destination) — tap fare to pay
-              </p>
-              {ctx.destinations.length === 0 && <p className="muted">No destinations ahead on this route.</p>}
-              {ctx.destinations.map((d) => (
-                <div className="row" key={d.stop.id}>
-                  <span>{d.stop.name}</span>
-                  <button type="button" style={{ width: "auto" }} disabled={loading} onClick={() => pay(d.stop.id)}>
-                    {d.amount_display}
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
+        </>
+      )}
+      {err && <p className="err">{err}</p>}
+      {payHint && <p className="muted">{payHint}</p>}
+      {ctx && (
+        <div className="card">
+          <p className="muted">To (tap to pay)</p>
+          {ctx.destinations.map((d) => (
+            <button
+              key={d.stop.id}
+              type="button"
+              className="row fare-btn"
+              disabled={loading}
+              onClick={() => void pay(d.stop.id)}
+            >
+              <span>{d.stop.name}</span>
+              <span>{d.amount_display}</span>
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -180,23 +312,27 @@ function PlanPage() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const nav = useNavigate();
-  const from = params.get("from");
-  const to = params.get("to");
 
   useEffect(() => {
+    const from = params.get("from");
+    const to = params.get("to");
     if (!from || !to) return;
-    const [olat, olng] = from.split(",").map(Number);
-    const [dlat, dlng] = to.split(",").map(Number);
+    const [flat, flng] = from.split(",").map(Number);
+    const [tlat, tlng] = to.split(",").map(Number);
     api
-      .plan({ lat: olat, lng: olng }, { lat: dlat, lng: dlng })
+      .plan({ lat: flat, lng: flng }, { lat: tlat, lng: tlng })
       .then(setPlan)
       .catch((e) => setErr(String(e)));
-  }, [from, to]);
+  }, [params]);
 
   async function runDefault() {
     try {
-      setPlan(await api.plan({ lat: 12.9767, lng: 77.5713 }, { lat: 12.8452, lng: 77.66 }));
-      setErr(null);
+      setPlan(
+        await api.plan(
+          { lat: 12.9767, lng: 77.5713 },
+          { lat: 12.8452, lng: 77.6602 },
+        ),
+      );
     } catch (e) {
       setErr(String(e));
     }
@@ -225,8 +361,10 @@ function PlanPage() {
     <div>
       <p className="brand">Plan</p>
       <p className="muted">Deep link: /plan?from=lat,lng&amp;to=lat,lng</p>
-      <button type="button" onClick={runDefault}>Plan Majestic → Electronic City</button>
-      {err && <p className="muted">{err}</p>}
+      <button type="button" onClick={runDefault}>
+        Plan Majestic → Electronic City
+      </button>
+      {err && <p className="err">{err}</p>}
       {plan && (
         <div className="card">
           <div>
@@ -258,6 +396,7 @@ function Tickets() {
   return (
     <div>
       <p className="brand">My Tickets</p>
+      <p className="muted">Scoped to your user id (journey.user_id → ticket)</p>
       <div style={{ display: "flex", gap: 8 }}>
         <button type="button" style={{ width: "auto" }} onClick={() => setTab("current")}>
           Current
@@ -285,7 +424,9 @@ function TicketFromNav() {
   useEffect(() => {
     if (ticket) sessionStorage.setItem("lastTicket", JSON.stringify(ticket));
   }, [ticket]);
-  const stored = !ticket ? (JSON.parse(sessionStorage.getItem("lastTicket") || "null") as Ticket | null) : ticket;
+  const stored = !ticket
+    ? (JSON.parse(sessionStorage.getItem("lastTicket") || "null") as Ticket | null)
+    : ticket;
   if (!stored) return <p className="muted">No ticket selected</p>;
   return (
     <div>
@@ -316,21 +457,63 @@ function TicketFromNav() {
 }
 
 export function App() {
+  const loggedIn = isLoggedIn();
   return (
     <div className="shell">
       <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/plan" element={<PlanPage />} />
-        <Route path="/tickets" element={<Tickets />} />
-        <Route path="/ticket" element={<TicketFromNav />} />
+        <Route path="/login" element={<Login />} />
+        <Route
+          path="/"
+          element={
+            <RequireAuth>
+              <Home />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/plan"
+          element={
+            <RequireAuth>
+              <PlanPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/tickets"
+          element={
+            <RequireAuth>
+              <Tickets />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/ticket"
+          element={
+            <RequireAuth>
+              <TicketFromNav />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <RequireAuth>
+              <Profile />
+            </RequireAuth>
+          }
+        />
+        <Route path="*" element={<Navigate to={loggedIn ? "/" : "/login"} replace />} />
       </Routes>
-      <nav className="nav">
-        <NavLink to="/" end>
-          Home
-        </NavLink>
-        <NavLink to="/plan">Plan</NavLink>
-        <NavLink to="/tickets">Tickets</NavLink>
-      </nav>
+      {loggedIn && (
+        <nav className="nav">
+          <NavLink to="/" end>
+            Home
+          </NavLink>
+          <NavLink to="/plan">Plan</NavLink>
+          <NavLink to="/tickets">Tickets</NavLink>
+          <NavLink to="/profile">Profile</NavLink>
+        </nav>
+      )}
     </div>
   );
 }

@@ -82,7 +82,7 @@ def test_bus_context_unknown(client: TestClient, seeded: Session) -> None:
     assert client.get("/api/v1/buses/NOPE/context").status_code == 404
 
 
-def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
+def test_journey_pay_ticket_flow(client: TestClient, seeded: Session, auth_headers: dict) -> None:
     ctx = client.get(
         "/api/v1/buses/DEMO001/context",
         params={"boarding_stop_id": client.get("/api/v1/buses/DEMO001/stops").json()["stops"][0]["id"]},
@@ -91,6 +91,7 @@ def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
     to_id = ctx["destinations"][-1]["stop"]["id"]
     create = client.post(
         "/api/v1/journeys",
+        headers=auth_headers,
         json={"bus_code": "DEMO001", "from_stop_id": from_id, "to_stop_id": to_id},
     )
     assert create.status_code == 200
@@ -100,7 +101,7 @@ def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
     order_id = body["order_id"]
     journey_id = body["journey_id"]
 
-    status = client.get(f"/api/v1/journeys/{journey_id}")
+    status = client.get(f"/api/v1/journeys/{journey_id}", headers=auth_headers)
     assert status.status_code == 200
     assert status.json()["status"] == "PENDING_PAYMENT"
     assert status.json()["ticket"] is None
@@ -122,7 +123,7 @@ def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
     assert len(ticket["legs"]) == 1
     assert "X-TheBus-Confirm-Ms" in confirm.headers
 
-    status2 = client.get(f"/api/v1/journeys/{journey_id}")
+    status2 = client.get(f"/api/v1/journeys/{journey_id}", headers=auth_headers)
     assert status2.json()["ticket"]["ticket_number"] == ticket["ticket_number"]
     assert status2.json()["payment_status"] == "PAID"
 
@@ -139,15 +140,16 @@ def test_journey_pay_ticket_flow(client: TestClient, seeded: Session) -> None:
     assert confirm2.status_code == 200
     assert confirm2.json()["id"] == ticket["id"]
 
-    current = client.get("/api/v1/tickets", params={"scope": "current"})
+    current = client.get("/api/v1/tickets", params={"scope": "current"}, headers=auth_headers)
     assert current.status_code == 200
     assert len(current.json()) == 1
 
 
-def test_bad_signature_rejected(client: TestClient, seeded: Session) -> None:
+def test_bad_signature_rejected(client: TestClient, seeded: Session, auth_headers: dict) -> None:
     ctx = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9767, "lng": 77.5713}).json()
     create = client.post(
         "/api/v1/journeys",
+        headers=auth_headers,
         json={
             "bus_code": "DEMO001",
             "from_stop_id": ctx["boarding_stop"]["id"],
@@ -166,12 +168,13 @@ def test_bad_signature_rejected(client: TestClient, seeded: Session) -> None:
     assert bad.status_code == 400
 
 
-def test_webhook_issues_ticket(client: TestClient, seeded: Session) -> None:
+def test_webhook_issues_ticket(client: TestClient, seeded: Session, auth_headers: dict) -> None:
     import json
 
     ctx = client.get("/api/v1/buses/DEMO001/context", params={"lat": 12.9767, "lng": 77.5713}).json()
     create = client.post(
         "/api/v1/journeys",
+        headers=auth_headers,
         json={
             "bus_code": "DEMO001",
             "from_stop_id": ctx["boarding_stop"]["id"],
@@ -197,7 +200,7 @@ def test_webhook_issues_ticket(client: TestClient, seeded: Session) -> None:
     assert resp.json()["status"] in {"issued", "ok"}
 
 
-def test_plan_and_multi_leg(client: TestClient, seeded: Session) -> None:
+def test_plan_and_multi_leg(client: TestClient, seeded: Session, auth_headers: dict) -> None:
     plan = client.post(
         "/api/v1/journeys/plan",
         json={
@@ -230,6 +233,7 @@ def test_plan_and_multi_leg(client: TestClient, seeded: Session) -> None:
         )
     create = client.post(
         "/api/v1/journeys",
+        headers=auth_headers,
         json={
             "source": "plan",
             "legs": legs_in,
@@ -251,3 +255,57 @@ def test_plan_and_multi_leg(client: TestClient, seeded: Session) -> None:
         },
     ).json()
     assert len(ticket["legs"]) >= 2
+
+
+def test_login_profile_and_user_scoped_tickets(client: TestClient, seeded: Session) -> None:
+    from tests.conftest import load_seed_login
+
+    username, password = load_seed_login()
+    bad = client.post("/api/v1/auth/login", json={"username": username, "password": "wrong"})
+    assert bad.status_code == 401
+
+    login = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert login.status_code == 200
+    token = login.json()["access_token"]
+    user_id = login.json()["user_id"]
+    assert login.json()["username"] == username
+    headers = {"Authorization": f"Bearer {token}"}
+
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["user_id"] == user_id
+    assert me.json()["display_name"] == "Demo Rider"
+
+    stops = client.get("/api/v1/buses/DEMO001/stops").json()["stops"]
+    create = client.post(
+        "/api/v1/journeys",
+        headers=headers,
+        json={
+            "bus_code": "DEMO001",
+            "from_stop_id": stops[0]["id"],
+            "to_stop_id": stops[-1]["id"],
+        },
+    ).json()
+    from app.models.payment import Payment
+    from app.models.journey import Journey
+    from uuid import UUID
+
+    journey = seeded.get(Journey, UUID(create["journey_id"]))
+    assert journey is not None
+    assert str(journey.user_id) == user_id
+    payment = seeded.query(Payment).filter(Payment.journey_id == journey.id).one()
+    assert str(payment.user_id) == user_id
+
+    sig = RazorpayClient.mock_signature(create["order_id"], "pay_login_1")
+    client.post(
+        "/api/v1/payments/confirm",
+        json={
+            "journey_id": create["journey_id"],
+            "razorpay_order_id": create["order_id"],
+            "razorpay_payment_id": "pay_login_1",
+            "razorpay_signature": sig,
+        },
+    )
+    current = client.get("/api/v1/tickets", params={"scope": "current"}, headers=headers)
+    assert current.status_code == 200
+    assert len(current.json()) == 1

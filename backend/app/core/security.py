@@ -37,21 +37,28 @@ def get_current_user_id(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> UUID:
-    """Prototype auth: Bearer JWT with sub=user_id, or auto-provision demo user."""
-    repo = UserRepository(db)
+    """Require Bearer JWT whose sub is a users.id that exists in the database."""
     if credentials is None:
-        user = repo.get_or_create_by_phone("demo")
-        return user.id
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Login required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     try:
         payload = decode_token(credentials.credentials, settings)
         sub = payload.get("sub")
         if not sub:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
         try:
-            return UUID(str(sub))
-        except ValueError:
-            user = repo.get_or_create_by_phone(str(sub))
-            return user.id
+            user_id = UUID(str(sub))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
+            ) from exc
+        user = UserRepository(db).get(user_id)
+        if not user:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+        return user.id
     except JWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"

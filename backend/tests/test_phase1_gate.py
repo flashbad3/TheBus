@@ -11,10 +11,11 @@ from app.services.config_import import ConfigImportError, ConfigImportService
 from app.services.razorpay_client import RazorpayClient
 
 
-def _book(client: TestClient, lat: float = 12.9767, lng: float = 77.5713) -> dict:
+def _book(client: TestClient, headers: dict, lat: float = 12.9767, lng: float = 77.5713) -> dict:
     ctx = client.get("/api/v1/buses/DEMO001/context", params={"lat": lat, "lng": lng}).json()
     create = client.post(
         "/api/v1/journeys",
+        headers=headers,
         json={
             "bus_code": "DEMO001",
             "from_stop_id": ctx["boarding_stop"]["id"],
@@ -35,11 +36,11 @@ def _book(client: TestClient, lat: float = 12.9767, lng: float = 77.5713) -> dic
     return {"create": create, "confirm": confirm, "payment_id": payment_id, "sig": sig}
 
 
-def test_confirm_sla_and_idempotency(client: TestClient, seeded: Session) -> None:
+def test_confirm_sla_and_idempotency(client: TestClient, seeded: Session, auth_headers: dict) -> None:
     times = []
     last = None
     for _ in range(5):
-        r = _book(client)
+        r = _book(client, auth_headers)
         ms = float(r["confirm"].headers.get("X-TheBus-Confirm-Ms", "9999"))
         times.append(ms)
         assert r["confirm"].status_code == 200
@@ -70,12 +71,12 @@ def test_manual_boarding_fallback(client: TestClient, seeded: Session) -> None:
     assert resp.json()["boarding_stop"]["code"] == "MAJESTIC"
 
 
-def test_current_past_and_legs(client: TestClient, seeded: Session) -> None:
-    r = _book(client)
+def test_current_past_and_legs(client: TestClient, seeded: Session, auth_headers: dict) -> None:
+    r = _book(client, auth_headers)
     ticket_id = r["confirm"].json()["id"]
-    detail = client.get(f"/api/v1/tickets/{ticket_id}").json()
+    detail = client.get(f"/api/v1/tickets/{ticket_id}", headers=auth_headers).json()
     assert len(detail["legs"]) >= 1
-    current = client.get("/api/v1/tickets", params={"scope": "current"}).json()
+    current = client.get("/api/v1/tickets", params={"scope": "current"}, headers=auth_headers).json()
     assert any(t["id"] == ticket_id for t in current)
 
     # expire
@@ -83,7 +84,7 @@ def test_current_past_and_legs(client: TestClient, seeded: Session) -> None:
     assert row is not None
     row.valid_until = datetime.now(UTC) - timedelta(hours=1)
     seeded.commit()
-    past = client.get("/api/v1/tickets", params={"scope": "past"}).json()
+    past = client.get("/api/v1/tickets", params={"scope": "past"}, headers=auth_headers).json()
     assert any(t["id"] == ticket_id for t in past)
 
 
@@ -131,12 +132,13 @@ def test_invalid_csv_rejected(db_session: Session, tmp_path: Path) -> None:
     assert raised
 
 
-def test_client_amount_ignored(client: TestClient, seeded: Session) -> None:
+def test_client_amount_ignored(client: TestClient, seeded: Session, auth_headers: dict) -> None:
     ctx = client.get(
         "/api/v1/buses/DEMO001/context", params={"lat": 12.9767, "lng": 77.5713}
     ).json()
     create = client.post(
         "/api/v1/journeys",
+        headers=auth_headers,
         json={
             "bus_code": "DEMO001",
             "from_stop_id": ctx["boarding_stop"]["id"],

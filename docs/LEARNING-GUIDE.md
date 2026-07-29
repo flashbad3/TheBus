@@ -4,11 +4,11 @@ This document is for you if you are new to Python / FastAPI. It explains:
 
 0. **Foundations: Postgres + Docker + Neon** (read this first if those words are confusing)  
 1. What changed and why  
-2. Which files were created  
+2. Which files were created (**§3.10 = every Python file / function**)  
 3. How the FastAPI backend is layered (block by block)  
 4. Alembic schema  
 5. Mock Razorpay  
-6. Android modules and Web PWA  
+6. Android modules and Web PWA (**login page**)  
 7. How to run locally (**Neon + CSV import + restart server**) and **test every API in Bruno**  
 8. **Complete API catalog** (params, responses, owning Python files)  
 9. **Activate Razorpay** (test → live, pay QR → ticket QR)  
@@ -17,19 +17,24 @@ This document is for you if you are new to Python / FastAPI. It explains:
 
 | What | URL |
 |------|-----|
-| **Web app (main UI)** | **http://127.0.0.1:5173** |
-| Same app via localhost | http://localhost:5173 |
+| **Login page** | **http://127.0.0.1:5173/login** |
+| After login (home) | http://127.0.0.1:5173/ |
+| Profile | http://127.0.0.1:5173/profile |
+| Alternate host | http://localhost:5173/login |
 | API health check | http://127.0.0.1:8000/health |
 | Interactive API docs (Swagger) | http://127.0.0.1:8000/docs |
 
-There is **no username/password screen**. Opening the web URL is how you “log in” for the demo: the Web app calls the API, and the API auto-provisions a **`demo`** user when no Bearer token is sent. Optional: `POST /api/v1/auth/token` with `{ "phone": "demo" }` returns a JWT.
+**Login:** http://127.0.0.1:5173/login  
+Credentials live in Neon `users` (seeded from `config/demo_users.csv`). The API never hardcodes a password — `POST /auth/login` loads `username` + `password_hash` from the DB and verifies the hash.
 
 **Commands to run before opening the website** (PowerShell, two terminals):
 
 ```powershell
-# --- Terminal 1: API (must be running first) ---
+# --- Terminal 1: API (+ seed users into Neon) ---
 cd c:\TheBus\backend
 .\.venv\Scripts\activate
+alembic upgrade head
+# or: cd c:\TheBus; $env:PYTHONPATH="c:\TheBus\backend"; python scripts\seed_users.py
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 # --- Terminal 2: Web ---
@@ -38,9 +43,9 @@ npm install
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Then open **http://127.0.0.1:5173** in the browser.
+Then open **http://127.0.0.1:5173/login**.
 
-One-time setup (Neon, venv, Alembic, CSV import) is in **§9** below. Full API request/response + which `.py` file handles each call is in **§11** and [04-api-contract.md](04-api-contract.md).
+One-time setup (Neon, venv, CSV import) is in **§9** below. Full API request/response + which `.py` file handles each call is in **§11** and [04-api-contract.md](04-api-contract.md). Python scripts explained line-by-line: **§3.10**.
 
 ---
 
@@ -224,7 +229,7 @@ HTTP endpoints. Thin: parse input → call service → return schema.
 
 | File | Paths |
 |------|-------|
-| `auth.py` | `POST /api/v1/auth/token` |
+| `auth.py` | `POST /login`, `POST /token`, `GET /me` |
 | `buses.py` | `GET /api/v1/buses`, `GET .../buses/{code}/stops`, `GET .../context` |
 | `journeys.py` | `POST /api/v1/journeys`, `GET /api/v1/journeys/{id}`, `POST .../plan` |
 | `payments.py` | `POST /api/v1/payments/confirm`, `POST /api/v1/payments/webhook` |
@@ -235,9 +240,10 @@ HTTP endpoints. Thin: parse input → call service → return schema.
 
 | File | Why |
 |------|-----|
-| `backend/app/main.py` | Creates FastAPI app, CORS, mounts routers |
+| `backend/app/main.py` | Creates FastAPI app, CORS, mounts routers, seeds dummy user on startup |
 | `backend/alembic.ini` + `alembic/` | Database migration tool config + versions |
 | `backend/alembic/versions/0001_initial.py` | Creates all tables once |
+| `backend/alembic/versions/0002_user_auth_profile.py` | Username/password profile + `payments.user_id` |
 | `backend/tests/conftest.py` | Test fixtures (in-memory SQLite, TestClient) |
 | `backend/tests/test_phase1_api.py` | Happy-path API tests |
 | `backend/tests/test_phase1_gate.py` | Exit-gate style tests (SLA, security, CSV) |
@@ -246,12 +252,277 @@ HTTP endpoints. Thin: parse input → call service → return schema.
 
 | Path | Why |
 |------|-----|
-| `config/bengaluru/*.csv` | Demo route 335E, bus `DEMO001`, fares |
-| `scripts/import_transit.py` | CLI to load CSVs |
+| `config/bengaluru/*.csv` | Demo buses DEMO001–DEMO005, routes 335E + 201A |
+| `config/demo_users.csv` | **Source of login accounts** (plain password here → hashed into DB) |
+| `scripts/import_transit.py` | CLI to load transit CSVs |
+| `scripts/seed_users.py` | CLI to insert users from `demo_users.csv` into Neon |
 | `android/**` | Rider app modules |
-| `web/**` | Browser PWA |
+| `web/**` | Browser PWA + **login page** |
 | `docs/demo-phase1.md` | Manual demo steps |
 | `docs/phase1-exit-gate.md` | QA checklist |
+
+### 3.10 Python scripts explained (every important `.py` file)
+
+How data links to **your login**:
+
+```text
+config/demo_users.csv
+        │  scripts/seed_users.py  OR  alembic 0003
+        ▼
+users (username + password_hash)   ← login checks THIS, never hardcoded passwords
+   └── journeys.user_id
+         ├── payments.user_id  (+ payments.journey_id)
+         └── tickets.journey_id
+               └── GET /tickets?scope=current|past  filters by journey.user_id
+```
+
+---
+
+#### A) CLI scripts (`scripts/`)
+
+##### `scripts/import_transit.py` — load bus/stop/fare CSVs
+
+| Function / block | What it does (line by line idea) |
+|------------------|----------------------------------|
+| `ROOT` / `BACKEND` | Locate repo root; put `backend/` on `sys.path` so `from app...` works |
+| `main()` | Parse `--dir` (default `config/bengaluru`) |
+| | Open `SessionLocal()` DB session |
+| | Call `ConfigImportService(db).import_dir(Path)` |
+| | `print(result)` row counts; return exit code 0/1 |
+| `if __name__ == "__main__"` | Run when you execute `python scripts\import_transit.py` |
+
+```powershell
+cd c:\TheBus
+$env:PYTHONPATH="c:\TheBus\backend"
+python scripts\import_transit.py --dir config\bengaluru
+```
+
+##### `scripts/seed_users.py` — insert login users into `users` table
+
+**Does not hardcode credentials.** It reads `config/demo_users.csv` and inserts hashed passwords.
+
+| Function / block | What it does |
+|------------------|--------------|
+| Docstring | Documents how to run the CLI |
+| `ROOT` / `BACKEND` | Same path bootstrap as import script |
+| `main()` | Parse `--file` (default `config/demo_users.csv`) |
+| | Open DB session |
+| | Call `seed_users_from_csv(db, Path)` from `user_seed.py` |
+| | Print `{ created, skipped, source }` |
+| Exception path | Rollback + exit 1 |
+| `finally` | Always `db.close()` |
+
+```powershell
+cd c:\TheBus
+$env:PYTHONPATH="c:\TheBus\backend"
+python scripts\seed_users.py --file config\demo_users.csv
+```
+
+CSV columns: `username,password,phone,display_name,email,bio`
+
+---
+
+#### B) App entry — `backend/app/main.py`
+
+| Piece | What it does |
+|-------|--------------|
+| `get_settings()` | Load env once |
+| `FastAPI(...)` | Create the app (no lifespan seed — users come from CSV/Alembic) |
+| `CORSMiddleware` | Allow web origins in `CORS_ORIGINS` |
+| `GET /health` | `{ "status": "ok" }` |
+| `include_router(...)` | Mount auth, buses, journeys, payments, tickets, admin under `/api/v1` |
+
+---
+
+#### C) Core — `backend/app/core/`
+
+##### `settings.py`
+
+| Piece | Role |
+|-------|------|
+| `Settings(BaseSettings)` | Fields: `database_url`, JWT, Razorpay, `admin_api_key`, `cors_origins`, … |
+| `model_config` | Reads `.env` and `../.env` |
+| `cors_origin_list` | Split comma string → list for CORS |
+| `get_settings()` | `@lru_cache` singleton |
+
+##### `db.py`
+
+| Piece | Role |
+|-------|------|
+| `Base` | SQLAlchemy declarative base for models |
+| `engine` / `SessionLocal` | Connect to Neon via `DATABASE_URL` |
+| `get_db()` | FastAPI dependency: yield one session per request, then close |
+
+##### `passwords.py` (stdlib PBKDF2 — no bcrypt package)
+
+| Function | Line-by-line |
+|----------|--------------|
+| `_PBKDF2_ITERS = 120_000` | Work factor for hashing |
+| `hash_password(password)` | Make random `salt` → PBKDF2-SHA256 digest → store `pbkdf2_sha256$iters$salt$hex` |
+| `verify_password(password, password_hash)` | Split stored string → re-hash with same salt/iters → `compare_digest` (timing-safe). Returns `False` if hash missing/malformed |
+
+**Login never compares plain text to a constant** — only to `users.password_hash`.
+
+##### `security.py`
+
+| Function | Role |
+|----------|------|
+| `create_access_token(subject)` | JWT with `sub` = user UUID string + expiry |
+| `decode_token(token)` | Parse/verify JWT with `JWT_SECRET` |
+| `get_current_user_id(...)` | **Requires** `Authorization: Bearer <jwt>` → decode → load user from DB → return `user.id`. Missing/invalid token → **401 Login required** |
+
+---
+
+#### D) Models — `backend/app/models/` (tables)
+
+| File | Table | Important columns |
+|------|-------|-------------------|
+| `user.py` | `users` | `id`, `phone`, `username`, `password_hash`, `display_name`, `email`, `bio` |
+| `journey.py` | `journeys`, `journey_legs` | `user_id` FK → owner of booking |
+| `payment.py` | `payments` | `journey_id`, **`user_id`**, Razorpay ids, `amount_paise`, `status` |
+| `ticket.py` | `tickets` | `journey_id`, QR payload, `valid_until` |
+| `bus.py` / `stop.py` / `route.py` / `fare.py` | transit | From Bengaluru CSVs |
+| `config_import.py` | `config_imports` | Import audit |
+| `planner_cache.py` | cache | Plan responses |
+| `enums.py` | — | Status string constants |
+| `__init__.py` | — | Imports all models so Alembic sees them |
+
+---
+
+#### E) Repositories — `backend/app/repositories/`
+
+##### `users.py` — `UserRepository`
+
+| Method | What it does |
+|--------|--------------|
+| `get(user_id)` | `db.get(User, id)` |
+| `get_by_phone(phone)` | Lookup by unique phone |
+| `get_by_username(username)` | Lookup used by **login** |
+| `get_or_create_by_phone(phone)` | Bruno helper only — **does not set password** |
+
+##### `transit.py` — buses, route stops, fares, nearest stop (haversine)
+
+##### `journeys.py`
+
+| Class | Methods |
+|-------|---------|
+| `JourneyRepository` | `add`, `get` (with legs/payment/ticket), `add_leg` |
+| `PaymentRepository` | `add`, `get_by_journey`, `get_by_order_id`, … |
+| `TicketRepository` | `add`, `get`, `get_by_journey`, **`list_for_user(user_id, scope)`** — JOIN ticket→journey WHERE `journey.user_id` |
+
+---
+
+#### F) Services — `backend/app/services/`
+
+##### `user_seed.py` — `seed_users_from_csv(db, csv_path, commit=True)`
+
+| Step | Behavior |
+|------|----------|
+| 1 | Open CSV with `DictReader` |
+| 2 | Skip empty username/password rows |
+| 3 | If `username` already in DB → `skipped++` |
+| 4 | Else hash password with `hash_password` |
+| 5 | Insert new `User` **or** upgrade existing phone-only row |
+| 6 | `flush` / optional `commit` |
+| 7 | Return `{ created, skipped, source }` |
+
+Used by: `scripts/seed_users.py`, Alembic `0003_seed_demo_users.py`, tests.
+
+##### `transit.py` — `TransitService`
+
+| Method | Role |
+|--------|------|
+| `list_buses()` | Active buses for dropdown |
+| `bus_stops(code)` | Ordered stops for From picker |
+| `bus_context(...)` | Boarding + destinations + fares (`boarding_stop_id` or lat/lng) |
+
+##### `journey.py`
+
+| Class / method | Role |
+|----------------|------|
+| `JourneyService.create_single_leg(user_id, …)` | Journey + leg + **Payment(user_id=…)** + Razorpay/mock order |
+| `create_from_plan(user_id, …)` | Multi-leg same pattern |
+| `get_status(user_id, journey_id)` | Poll; 404 if not owner |
+| `PaymentService.confirm` | Verify signature → PAID → issue ticket |
+| `PaymentService.handle_webhook` | Razorpay `payment.captured` backup |
+| `TicketService.list_tickets(user_id, scope)` | Current / past for **that user only** |
+| `TicketService.get_ticket` / `issue` / `_sign_qr` | Detail + QR HMAC |
+
+##### `razorpay_client.py` — `RazorpayClient`
+
+| Method | Role |
+|--------|------|
+| `__init__` | Mock mode if secret is `replace_me` |
+| `create_order` | Mock `order_mock_…` or real Razorpay order |
+| `verify_payment_signature` | HMAC check |
+| `verify_webhook_signature` | Webhook HMAC |
+| `mock_signature` / `mock_webhook_signature` | Local tests / web mock pay |
+
+##### `planner.py` — `PlannerService.plan` (+ optional Google Routes)
+
+##### `config_import.py` — `ConfigImportService.import_dir` — validate + upsert transit CSVs
+
+---
+
+#### G) Routers — `backend/app/routers/` (HTTP → service)
+
+##### `auth.py`
+
+| Endpoint / function | What it does |
+|---------------------|--------------|
+| `LoginRequest` / `TokenResponse` / `ProfileResponse` | Pydantic shapes |
+| `_token_for_user(user)` | `create_access_token(str(user.id))` + return user fields |
+| `POST /auth/token` → `issue_token` | Phone get-or-create (Bruno); prefer login for web |
+| `POST /auth/login` → `login` | `get_by_username` → must have `password_hash` → `verify_password` → JWT. **No hardcoded password.** |
+| `GET /auth/me` → `me` | Load profile row for Bearer user id |
+
+##### Other routers (thin)
+
+| File | Endpoints | Service |
+|------|-----------|---------|
+| `buses.py` | `GET ""`, `/{code}/stops`, `/{code}/context` | `TransitService` |
+| `journeys.py` | `POST ""`, `GET /{id}`, `POST /plan` | `JourneyService` / `PlannerService` (+ Bearer user id) |
+| `payments.py` | `POST /confirm`, `POST /webhook` | `PaymentService` |
+| `tickets.py` | `GET ?scope=`, `GET /{id}` | `TicketService` (+ Bearer) |
+| `admin.py` | `POST /config/import` | `ConfigImportService` + admin key |
+
+---
+
+#### H) Schemas — `backend/app/schemas/`
+
+| File | Purpose |
+|------|---------|
+| `transit.py` | Bus list / stops / context responses |
+| `journey.py` | Create journey, confirm payment, journey status |
+| `ticket.py` | `TicketOut` + legs |
+| `planner.py` | Plan request/response |
+
+---
+
+#### I) Alembic — `backend/alembic/`
+
+| File | Role |
+|------|------|
+| `env.py` | Wire `DATABASE_URL` + `Base.metadata`; run online/offline migrations |
+| `versions/0001_initial.py` | Create all base tables |
+| `versions/0002_user_auth_profile.py` | Add `users.username/password_hash/…` + `payments.user_id` + backfill |
+| `versions/0003_seed_demo_users.py` | Call `seed_users_from_csv(..., commit=False)` so demo account lands in Neon |
+
+```powershell
+cd c:\TheBus\backend
+.\.venv\Scripts\activate
+alembic upgrade head
+```
+
+---
+
+#### J) Tests — `backend/tests/`
+
+| File | Role |
+|------|------|
+| `conftest.py` | In-memory SQLite; `seeded` imports transit + **`seed_users_from_csv`**; `auth_headers` logs in using username/password **read from the same CSV** (not hardcoded in test asserts for the secret path) |
+| `test_phase1_api.py` | Buses, journey/pay/ticket, login scoped to user |
+| `test_phase1_gate.py` | SLA, current/past, CSV validation |
 
 ---
 
@@ -723,6 +994,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 |--------|------|-------------|----------------------|--------|
 | GET | `/health` | `main.py` | inline | — |
 | POST | `/api/v1/auth/token` | `routers/auth.py` | `repositories/users.py` + `core/security.py` | inline in auth.py |
+| POST | `/api/v1/auth/login` | `routers/auth.py` | DB `users.password_hash` via `verify_password` | `LoginRequest` |
+| GET | `/api/v1/auth/me` | `routers/auth.py` | `UserRepository.get` | `ProfileResponse` |
 | GET | `/api/v1/buses` | `routers/buses.py` | `services/transit.py` → `TransitService.list_buses` | `schemas/transit.py` |
 | GET | `/api/v1/buses/{bus_code}/stops` | `routers/buses.py` | `TransitService.bus_stops` | `schemas/transit.py` |
 | GET | `/api/v1/buses/{bus_code}/context` | `routers/buses.py` | `TransitService.bus_context` | `schemas/transit.py` |
@@ -756,9 +1029,25 @@ CLI import (same service, no HTTP): `scripts/import_transit.py` → `ConfigImpor
 | **Router** | `backend/app/routers/auth.py` → `issue_token` |
 | **Processing** | `UserRepository.get_or_create_by_phone` (`repositories/users.py`); JWT via `create_access_token` (`core/security.py`) |
 | **Body** | `{ "phone": "demo" }` (`phone` optional, default `"demo"`) |
-| **Response** | `{ "access_token": "<jwt>", "token_type": "bearer", "user_id": "<uuid>" }` |
+| **Response** | `{ "access_token": "<jwt>", "token_type": "bearer", "user_id": "<uuid>", "username?", "display_name?" }` |
 
----
+### 11.2b `POST /api/v1/auth/login` (web login page)
+
+| | |
+|--|--|
+| **Router** | `routers/auth.py` → `login` |
+| **Processing** | `get_by_username` → `verify_password(password, user.password_hash)` from DB → JWT |
+| **Body** | `{ "username": "<from users table>", "password": "<plain>" }` |
+| **Seed** | `config/demo_users.csv` → `scripts/seed_users.py` / Alembic `0003_seed_users` |
+| **Response** | same as token response |
+
+### 11.2c `GET /api/v1/auth/me`
+
+| | |
+|--|--|
+| **Router** | `routers/auth.py` → `me` |
+| **Auth** | Bearer (or auto-demo) |
+| **Response** | `{ "user_id", "username", "display_name", "email", "phone", "bio", "created_at" }` |
 
 ### 11.3 `GET /api/v1/buses`
 

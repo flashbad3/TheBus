@@ -1,9 +1,55 @@
 const API = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
 
+const TOKEN_KEY = "thebus_access_token";
+const PROFILE_KEY = "thebus_profile";
+
+export type AuthProfile = {
+  user_id: string;
+  username?: string | null;
+  display_name?: string | null;
+  email?: string | null;
+  phone?: string;
+  bio?: string | null;
+  created_at?: string;
+};
+
+export function getAccessToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function getStoredProfile(): AuthProfile | null {
+  try {
+    return JSON.parse(localStorage.getItem(PROFILE_KEY) || "null") as AuthProfile | null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSession(token: string, profile: AuthProfile) {
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+}
+
+export function clearSession() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(PROFILE_KEY);
+}
+
+export function isLoggedIn(): boolean {
+  return Boolean(getAccessToken());
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAccessToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
   const res = await fetch(`${API}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers,
   });
   if (!res.ok) {
     const text = await res.text();
@@ -164,6 +210,24 @@ export function ticketQrImageUrl(payload: string, size = 220): string {
 }
 
 export const api = {
+  login: async (username: string, password: string) => {
+    const r = await req<{
+      access_token: string;
+      user_id: string;
+      username?: string | null;
+      display_name?: string | null;
+    }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+    setSession(r.access_token, {
+      user_id: r.user_id,
+      username: r.username,
+      display_name: r.display_name,
+    });
+    return r;
+  },
+  me: () => req<AuthProfile>("/auth/me"),
   listBuses: () => req<{ buses: BusItem[] }>("/buses"),
   busStops: (code: string) => req<BusStops>(`/buses/${encodeURIComponent(code)}/stops`),
   busContext: (code: string, opts?: { boardingStopId?: string; lat?: number; lng?: number }) => {
