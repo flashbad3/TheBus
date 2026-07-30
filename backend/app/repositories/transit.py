@@ -36,7 +36,7 @@ class TransitRepository:
         return self.db.query(Stop).filter(Stop.code == code).one_or_none()
 
     def list_stops(self) -> list[Stop]:
-        return self.db.query(Stop).all()
+        return self.db.query(Stop).order_by(Stop.name).all()
 
     def list_active_routes(self) -> list[Route]:
         return (

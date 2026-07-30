@@ -47,3 +47,7 @@ class BusListItem(BaseModel):
 
 class BusListResponse(BaseModel):
     buses: list[BusListItem]
+
+
+class StopListResponse(BaseModel):
+    stops: list[StopBrief]

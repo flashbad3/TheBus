@@ -13,6 +13,7 @@ from app.schemas.transit import (
     DestinationOut,
     RouteBrief,
     StopBrief,
+    StopListResponse,
 )
 
 
@@ -30,6 +31,14 @@ class TransitService:
                     route=RouteBrief(code=b.route.code, name=b.route.name),
                 )
                 for b in buses
+            ]
+        )
+
+    def list_stops(self) -> StopListResponse:
+        return StopListResponse(
+            stops=[
+                StopBrief(id=s.id, code=s.code, name=s.name, lat=s.lat, lng=s.lng)
+                for s in self.repo.list_stops()
             ]
         )
 

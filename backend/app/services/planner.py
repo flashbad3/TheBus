@@ -45,6 +45,14 @@ _TRANSIT_FIELD_MASK = ",".join(
 )
 
 
+class PlannerUpstreamError(Exception):
+    """Google Routes failed or is unavailable — PlannerService should fall back to internal."""
+
+    def __init__(self, message: str) -> None:
+        self.message = message
+        super().__init__(message)
+
+
 class GoogleRoutesClient:
     """HTTP client for Google Routes API computeRoutes (TRANSIT / BUS)."""
 
@@ -63,17 +71,13 @@ class GoogleRoutesClient:
         Call Google and return the flat list of *steps* from the first route.
 
         Raises:
-          503 if API key missing or Google HTTP error
-          409 if Google returns no transit route
+          PlannerUpstreamError if API key missing, Google HTTP error, or no routes
+          (so PlannerService can fall back to InternalPlanner without leaking 503 to the UI).
         """
         api_key = (self.settings.google_routes_api_key or "").strip()
         if not api_key:
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "GOOGLE_ROUTES_API_KEY is not set. "
-                    "Add a Routes API key to .env (see docs/GOOGLE-ROUTES-API-INTEGRATION.md)."
-                ),
+            raise PlannerUpstreamError(
+                "GOOGLE_ROUTES_API_KEY is not set — using internal Neon planner"
             )
 
         # --- DISABLED mock path (kept for learning / emergency offline UI only) ---
@@ -107,24 +111,27 @@ class GoogleRoutesClient:
         if departure_time:
             body["departureTime"] = departure_time
 
-        with httpx.Client(timeout=20.0) as client:
-            resp = client.post(url, headers=headers, json=body)
-            if resp.status_code >= 400:
-                # Surface a short Google message when present (helps debug billing / API enablement).
-                detail = "Planner upstream failure"
-                try:
-                    err = resp.json()
-                    msg = (err.get("error") or {}).get("message") or err.get("message")
-                    if msg:
-                        detail = f"Planner upstream failure: {msg}"
-                except Exception:  # noqa: BLE001
-                    detail = f"Planner upstream failure (HTTP {resp.status_code})"
-                raise HTTPException(status_code=503, detail=detail)
-            data = resp.json()
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                resp = client.post(url, headers=headers, json=body)
+        except httpx.HTTPError as exc:
+            raise PlannerUpstreamError(f"Planner upstream network error: {exc}") from exc
 
+        if resp.status_code >= 400:
+            detail = "Planner upstream failure"
+            try:
+                err = resp.json()
+                msg = (err.get("error") or {}).get("message") or err.get("message")
+                if msg:
+                    detail = f"Planner upstream failure: {msg}"
+            except Exception:  # noqa: BLE001
+                detail = f"Planner upstream failure (HTTP {resp.status_code})"
+            raise PlannerUpstreamError(detail)
+
+        data = resp.json()
         routes = data.get("routes") or []
         if not routes:
-            raise HTTPException(status_code=409, detail="No transit route found")
+            raise PlannerUpstreamError("No transit route found from Google")
 
         # Google returns routes → legs → steps. We flatten steps for matching/pricing.
         steps: list[dict[str, Any]] = []
@@ -219,19 +226,24 @@ class PlannerService:
             return PlanJourneyResponse.model_validate(cached)
 
         steps: list[dict[str, Any]] | None = None
-        try:
-            steps = self.google.compute_transit_route(
-                req.origin.lat,
-                req.origin.lng,
-                req.destination.lat,
-                req.destination.lng,
-                departure_time=req.departure_time,
-            )
-        except HTTPException as exc:
-            # Fall back for missing key, Google errors, or empty transit result
-            if exc.status_code not in (503, 409):
-                raise
-            steps = None
+        engine_pref = (self.settings.planner_engine or "google").strip().lower()
+
+        # Billing / permission issues: set PLANNER_ENGINE=internal in .env to skip Google.
+        if engine_pref != "internal":
+            try:
+                steps = self.google.compute_transit_route(
+                    req.origin.lat,
+                    req.origin.lng,
+                    req.destination.lat,
+                    req.destination.lng,
+                    departure_time=req.departure_time,
+                )
+            except PlannerUpstreamError:
+                steps = None
+            except HTTPException:
+                steps = None
+            except Exception:  # noqa: BLE001
+                steps = None
 
         if steps is not None:
             resp = self._plan_from_google_steps(steps)
@@ -408,9 +420,10 @@ class PlannerService:
 
     def _cache_key(self, req: PlanJourneyRequest) -> str:
         # 10-minute time bucket + rounded coords → fewer duplicate Google billable calls
+        # Bump "v2" when planner scoring rules change so stale cache is ignored.
         bucket = int(datetime.now(UTC).timestamp() // 600)
         raw = (
-            f"{req.origin.lat:.4f},{req.origin.lng:.4f}->"
+            f"v2:{req.origin.lat:.4f},{req.origin.lng:.4f}->"
             f"{req.destination.lat:.4f},{req.destination.lng:.4f}:{bucket}"
         )
         return hashlib.sha256(raw.encode()).hexdigest()

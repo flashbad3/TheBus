@@ -24,13 +24,16 @@ class Settings(BaseSettings):
     razorpay_webhook_secret: str = "replace_me"
     admin_api_key: str = "dev-admin-key"
     google_routes_api_key: str = ""
+    # google = try Routes API first; internal = skip Google (use Neon graph only)
     planner_engine: str = "google"
     # Max route changes for internal DB fallback (Google primary when key works)
     planner_max_transfers: int = 4
     boarding_radius_meters: float = 200.0
     ticket_valid_hours: int = 4
     cors_origins: str = (
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "http://localhost:3000,http://127.0.0.1:3000"
     )
 
     @property

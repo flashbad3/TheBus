@@ -73,6 +73,13 @@ class InternalPlanner:
             raise HTTPException(status_code=409, detail="Origin and destination are the same stop")
 
         indexes = self._build_indexes()
+
+        # Product rule: if any single route_code covers origin→dest, use that
+        # (cheapest among same-route options). Multi-leg only when needed.
+        same = self._same_route_leg(origin, dest, indexes)
+        if same is not None:
+            return self._to_response([same])
+
         hops = self._cheapest_path(origin, dest, radius, max_transfers, indexes)
         if hops is None:
             raise HTTPException(
@@ -80,6 +87,32 @@ class InternalPlanner:
                 detail="No internal multi-leg path via common stops between origin and destination",
             )
         return self._to_response(hops)
+
+    def _same_route_leg(self, origin: Stop, dest: Stop, indexes: dict) -> _Hop | None:
+        """Cheapest single BUS leg if origin and dest share a route in order."""
+        best: _Hop | None = None
+        best_fare = 10**18
+        origin_routes = {rid for rid, _ in indexes["stop_routes"].get(origin.id, [])}
+        dest_routes = {rid for rid, _ in indexes["stop_routes"].get(dest.id, [])}
+        for route_id in origin_routes & dest_routes:
+            seq_map = indexes["seq_on_route"][route_id]
+            if seq_map[origin.id] >= seq_map[dest.id]:
+                continue
+            route: Route = indexes["routes"][route_id]
+            amount = self._fare_amount(route_id, origin.id, dest.id)
+            if amount < 0:
+                continue
+            if amount < best_fare:
+                best_fare = amount
+                best = _Hop(
+                    leg_type="BUS",
+                    route_id=route_id,
+                    route_code=route.code,
+                    from_stop=origin,
+                    to_stop=dest,
+                    amount_paise=amount,
+                )
+        return best
 
     def _snap_stop(self, lat: float, lng: float, radius: float) -> Stop | None:
         best: Stop | None = None

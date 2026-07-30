@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.settings import get_settings
-from app.routers import admin, auth, buses, journeys, payments, tickets
+from app.routers import admin, auth, buses, journeys, payments, stops, tickets
 
 settings = get_settings()
 
@@ -23,6 +23,7 @@ def health() -> dict:
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(buses.router, prefix="/api/v1")
+app.include_router(stops.router, prefix="/api/v1")
 app.include_router(journeys.router, prefix="/api/v1")
 app.include_router(payments.router, prefix="/api/v1")
 app.include_router(tickets.router, prefix="/api/v1")

@@ -63,6 +63,8 @@ export type StopBrief = {
   code: string;
   name: string;
   sequence?: number;
+  lat?: number | null;
+  lng?: number | null;
 };
 
 export type BusItem = {
@@ -252,6 +254,7 @@ export const api = {
   },
   me: () => req<AuthProfile>("/auth/me"),
   listBuses: () => req<{ buses: BusItem[] }>("/buses"),
+  listStops: () => req<{ stops: StopBrief[] }>("/stops"),
   busStops: (code: string) => req<BusStops>(`/buses/${encodeURIComponent(code)}/stops`),
   busContext: (code: string, opts?: { boardingStopId?: string; lat?: number; lng?: number }) => {
     const q = new URLSearchParams();

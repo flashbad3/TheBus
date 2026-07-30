@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import {
   api,
   AuthProfile,
@@ -309,39 +309,99 @@ function Home() {
 }
 
 function PlanPage() {
-  const [params] = useSearchParams();
+  const [params, setSearchParams] = useSearchParams();
+  const [stops, setStops] = useState<import("./api").StopBrief[]>([]);
+  const [fromCode, setFromCode] = useState("MAJESTIC");
+  const [toCode, setToCode] = useState("ECITY");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const plannedKey = useRef<string | null>(null);
   const nav = useNavigate();
 
   useEffect(() => {
-    const from = params.get("from");
-    const to = params.get("to");
-    if (!from || !to) return;
-    const [flat, flng] = from.split(",").map(Number);
-    const [tlat, tlng] = to.split(",").map(Number);
     api
-      .plan({ lat: flat, lng: flng }, { lat: tlat, lng: tlng })
-      .then(setPlan)
+      .listStops()
+      .then((r) => {
+        setStops(r.stops);
+        if (r.stops.length) {
+          setFromCode((c) => (r.stops.some((s) => s.code === c) ? c : r.stops[0].code));
+          setToCode((c) =>
+            r.stops.some((s) => s.code === c)
+              ? c
+              : (r.stops.find((s) => s.code !== r.stops[0].code)?.code ?? r.stops[0].code),
+          );
+        }
+      })
       .catch((e) => setErr(String(e)));
-  }, [params]);
+  }, []);
 
-  async function runDefault() {
+  async function doPlan(
+    origin: { lat: number; lng: number },
+    destination: { lat: number; lng: number },
+    force = false,
+  ) {
+    const key = `${origin.lat},${origin.lng}|${destination.lat},${destination.lng}`;
+    if (!force && plannedKey.current === key) return;
+    plannedKey.current = key;
     setErr(null);
     setBusy(true);
+    setPlan(null);
     try {
-      setPlan(
-        await api.plan(
-          { lat: 12.9767, lng: 77.5713 },
-          { lat: 12.8452, lng: 77.6602 },
-        ),
-      );
+      setPlan(await api.plan(origin, destination));
     } catch (e) {
       setErr(String(e));
     } finally {
       setBusy(false);
     }
+  }
+
+  useEffect(() => {
+    const from = params.get("from");
+    const to = params.get("to");
+    if (!from || !to || !stops.length) return;
+    const [flat, flng] = from.split(",").map(Number);
+    const [tlat, tlng] = to.split(",").map(Number);
+    if ([flat, flng, tlat, tlng].some((n) => Number.isNaN(n))) return;
+
+    const nearest = (lat: number, lng: number) => {
+      let best = stops[0];
+      let bestD = Infinity;
+      for (const s of stops) {
+        if (s.lat == null || s.lng == null) continue;
+        const d = (s.lat - lat) ** 2 + (s.lng - lng) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = s;
+        }
+      }
+      return best;
+    };
+    setFromCode(nearest(flat, flng).code);
+    setToCode(nearest(tlat, tlng).code);
+    void doPlan({ lat: flat, lng: flng }, { lat: tlat, lng: tlng });
+  }, [params, stops]);
+
+  async function runPlan() {
+    const origin = stops.find((s) => s.code === fromCode);
+    const destination = stops.find((s) => s.code === toCode);
+    if (!origin?.lat || !origin?.lng || !destination?.lat || !destination?.lng) {
+      setErr("Pick From and To stops with coordinates");
+      return;
+    }
+    if (origin.code === destination.code) {
+      setErr("From and To must be different stops");
+      return;
+    }
+    setSearchParams({
+      from: `${origin.lat},${origin.lng}`,
+      to: `${destination.lat},${destination.lng}`,
+    });
+    await doPlan(
+      { lat: origin.lat, lng: origin.lng },
+      { lat: destination.lat, lng: destination.lng },
+      true,
+    );
   }
 
   /** Approve cumulative fare → create journey (server reprices) → mock/Razorpay confirm → ticket */
@@ -372,46 +432,90 @@ function PlanPage() {
     }
   }
 
+  let running = 0;
+  const busLegs = plan?.legs.filter((l) => l.leg_type === "BUS").length ?? 0;
+
   return (
     <div>
       <p className="brand">Plan a trip</p>
       <p className="muted">
-        Google Transit finds buses + stops · TheBus prices each BUS leg from Neon · you approve the
-        total
+        Pick From and To · planner chooses single-leg or multi-leg · TheBus prices BUS legs · you
+        approve the total
       </p>
-      <p className="muted">Deep link: /plan?from=lat,lng&amp;to=lat,lng</p>
-      <button type="button" disabled={busy} onClick={runDefault}>
-        {busy ? "Planning…" : "Plan Majestic → Electronic City"}
-      </button>
+
+      <div className="card">
+        <label>
+          From
+          <select
+            value={fromCode}
+            onChange={(e) => setFromCode(e.target.value)}
+            disabled={!stops.length}
+          >
+            {stops.map((s) => (
+              <option key={s.id} value={s.code}>
+                {s.name} ({s.code})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          To
+          <select value={toCode} onChange={(e) => setToCode(e.target.value)} disabled={!stops.length}>
+            {stops.map((s) => (
+              <option key={s.id} value={s.code}>
+                {s.name} ({s.code})
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" disabled={busy || !stops.length} onClick={runPlan}>
+          {busy ? "Planning…" : "Plan trip"}
+        </button>
+      </div>
+
       {err && <p className="err">{err}</p>}
+
       {plan && (
         <div className="card">
           <div>
-            Total {plan.amount_display}
-            {plan.planner_engine ? ` · engine=${plan.planner_engine}` : ""}
+            {busLegs <= 1 ? "Single-leg" : `${busLegs}-leg`} plan · Total {plan.amount_display}
+            {plan.planner_engine ? ` · ${plan.planner_engine}` : ""}
           </div>
           {!plan.payable && (
             <p className="err">
               Not payable yet
               {(plan.unpriced_bus_legs?.length ?? 0) > 0
-                ? ` — unpriced BUS legs: ${plan.unpriced_bus_legs!.join(", ")} (add route/stop/fare
-                  or alias in config/bengaluru)`
+                ? ` — unpriced BUS legs: ${plan.unpriced_bus_legs!.join(", ")}`
                 : ""}
             </p>
           )}
-          {plan.legs.map((l) => (
-            <div className="row" key={l.sequence}>
-              <span>
-                {l.sequence}. {l.leg_type}
-                {l.route_code ? ` ${l.route_code}` : l.google_line_name ? ` (${l.google_line_name})` : ""}{" "}
-                {l.from_stop.name} → {l.to_stop.name}
-                {l.leg_type === "WALK" && l.walk_meters != null ? ` · ${l.walk_meters}m` : ""}
-              </span>
-              <span>
-                {l.leg_type === "WALK" ? "₹0" : `₹${(l.amount_paise / 100).toFixed(0)}`}
-              </span>
-            </div>
-          ))}
+          {plan.legs.map((l) => {
+            if (l.leg_type !== "WALK") running += l.amount_paise;
+            const legAmt = l.leg_type === "WALK" ? "₹0" : `₹${(l.amount_paise / 100).toFixed(0)}`;
+            const cum = `₹${(running / 100).toFixed(0)}`;
+            return (
+              <div className="row" key={l.sequence}>
+                <span>
+                  {l.sequence}. {l.leg_type}
+                  {l.route_code
+                    ? ` · ${l.route_code}`
+                    : l.google_line_name
+                      ? ` · ${l.google_line_name}`
+                      : ""}
+                  <br />
+                  <span className="muted">
+                    {l.from_stop.name} → {l.to_stop.name}
+                    {l.leg_type === "WALK" && l.walk_meters != null ? ` · ${l.walk_meters}m` : ""}
+                  </span>
+                </span>
+                <span style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  {legAmt}
+                  <br />
+                  <span className="muted">cum {cum}</span>
+                </span>
+              </div>
+            );
+          })}
           <button type="button" disabled={!plan.payable || busy} onClick={approveAndPay}>
             {plan.payable ? `Approve & pay ${plan.amount_display}` : "Approve & pay (disabled)"}
           </button>
@@ -501,6 +605,8 @@ function TicketFromNav() {
 }
 
 export function App() {
+  // Subscribe to location so nav re-evaluates isLoggedIn() after Login → navigate("/")
+  useLocation();
   const loggedIn = isLoggedIn();
   return (
     <div className="shell">

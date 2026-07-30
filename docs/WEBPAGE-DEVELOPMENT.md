@@ -33,7 +33,7 @@ Button / form in App.tsx
 | `/ticket` | `TicketFromNav` | (uses confirm JSON; shows QR + purchase stamp) |
 | `/tickets` | `Tickets` | Tab → `GET /tickets?scope=current\|past` |
 | `/profile` | `Profile` | Load → `GET /auth/me`; Log out clears JWT only |
-| `/plan` | `PlanPage` | Deep link / **Plan Majestic→EC** → `POST /journeys/plan` (Google or internal cheapest path); **Approve & pay** → journey + confirm |
+| `/plan` | `PlanPage` | **From/To** stop pickers → `GET /stops` + `POST /journeys/plan`; legs + cumulative fare; **Approve & pay** → journey + confirm |
 
 ## Button cheat sheet
 
@@ -44,7 +44,7 @@ Button / form in App.tsx
 | Change From | `onFromChange` | `busContext` | `GET .../context` |
 | Tap To fare | `pay` | `createJourney`, `confirm` | `POST /journeys`, `POST /payments/confirm` |
 | Current / Past | `setTab` → `useEffect` | `tickets` | `GET /tickets?scope=` |
-| Plan Majestic→EC | `runDefault` | `plan` | `POST /journeys/plan` |
+| Plan trip | `runPlan` | `listStops`, `plan` | `GET /stops`, `POST /journeys/plan` |
 | Approve & pay (plan) | `approveAndPay` | `createPlanJourney`, `confirm` | `POST /journeys`, `POST /payments/confirm` |
 | Log out | `logout` | — | — |
 
