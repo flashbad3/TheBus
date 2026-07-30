@@ -89,12 +89,17 @@ Shows QR from `qr_payload`. Optional: `GET /api/v1/tickets/{id}` → `TicketServ
 
 `GET /api/v1/auth/me` → `auth.py` → `UserRepository.get`. Logout clears JWT only.
 
-### 6. Plan (optional) (`/plan`)
+### 6. Plan multi-leg (`/plan`) — Google or internal DB
 
-| Action | API | Python |
-|--------|-----|--------|
-| Plan | `POST /api/v1/journeys/plan` | `PlannerService.plan` |
-| Pay | `POST /journeys` (`source=plan`) + `POST /payments/confirm` | `create_from_plan` → same confirm/ticket path |
+| Action | UI trigger | `api.ts` | HTTP | Python |
+|--------|------------|----------|------|--------|
+| Deep link plan | `PlanPage` `useEffect` (`?from=&to=`) | `plan(origin, dest)` | `POST /api/v1/journeys/plan` | `journeys.plan_journey` → `PlannerService.plan` → Google **or** `InternalPlanner` (cheapest fare) |
+| Plan Majestic→EC | button `runDefault` | same | same | same |
+| Approve & pay | button `approveAndPay` | `createPlanJourney` + `confirm` | `POST /journeys` + `POST /payments/confirm` | `create_from_plan` (reprice) → `PaymentService.confirm` → `TicketService.issue` |
+
+**Feasibility OD (internal, no Google):** Yelahanka → Electronic City → expect **3–4 BUS legs** via Hebbal/Silk. Banashankari → EC → **2 legs**. Majestic → EC → **1 leg** (`335E`).
+
+Detail: [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §19 · seed: [`config/bengaluru/SAMPLE-DATA.md`](../config/bengaluru/SAMPLE-DATA.md).
 
 ---
 

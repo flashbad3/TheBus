@@ -43,3 +43,5 @@ class PlanJourneyResponse(BaseModel):
     total_amount_paise: int
     amount_display: str
     payable: bool
+    # Sequence numbers of BUS legs we could not match/price from Neon
+    unpriced_bus_legs: list[int] = Field(default_factory=list)

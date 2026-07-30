@@ -95,19 +95,61 @@ class JourneyService:
     def create_from_plan(
         self, user_id: UUID, legs: list[PlanLegIn], total_amount_paise: int
     ) -> CreateJourneyResponse:
-        if total_amount_paise <= 0:
+        """
+        Persist a multi-leg plan and create a payment order.
+
+        Security: never trust client amounts. Reprice every BUS leg from Neon fares;
+        WALK is always ₹0. Reject if any BUS leg is unpriced or totals disagree.
+        """
+        if not legs:
+            raise HTTPException(status_code=400, detail="Plan has no legs")
+
+        server_total = 0
+        priced_legs: list[tuple[PlanLegIn, int]] = []
+        for leg in legs:
+            leg_type = (leg.leg_type or "").upper()
+            if leg_type == "WALK":
+                priced_legs.append((leg, 0))
+                continue
+            if leg_type != "BUS":
+                raise HTTPException(status_code=400, detail=f"Unsupported leg_type: {leg.leg_type}")
+            if not leg.route_id or not leg.from_stop_id or not leg.to_stop_id:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"BUS leg {leg.sequence} missing route/stops — not payable",
+                )
+            fare = self.transit.get_fare(leg.route_id, leg.from_stop_id, leg.to_stop_id)
+            if fare is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"BUS leg {leg.sequence} has no fare in DB — not payable",
+                )
+            server_total += fare.amount_paise
+            priced_legs.append((leg, fare.amount_paise))
+
+        if server_total <= 0:
             raise HTTPException(status_code=409, detail="Plan not payable")
-        origin = legs[0].from_stop_id if legs else None
-        dest = legs[-1].to_stop_id if legs else None
+        if total_amount_paise != server_total:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Amount mismatch: client={total_amount_paise} server={server_total}. "
+                    "Re-plan and try again."
+                ),
+            )
+
+        # Prefer first/last *matched* stop ids for journey header
+        origin = next((lg.from_stop_id for lg, _ in priced_legs if lg.from_stop_id), None)
+        dest = next((lg.to_stop_id for lg, _ in reversed(priced_legs) if lg.to_stop_id), None)
         journey = Journey(
             user_id=user_id,
             origin_stop_id=origin,
             destination_stop_id=dest,
-            total_amount_paise=total_amount_paise,
+            total_amount_paise=server_total,
             status=JourneyStatus.PENDING_PAYMENT.value,
         )
         self.journeys.add(journey)
-        for leg in legs:
+        for leg, amount in priced_legs:
             self.journeys.add_leg(
                 JourneyLeg(
                     journey_id=journey.id,
@@ -116,7 +158,7 @@ class JourneyService:
                     route_id=leg.route_id,
                     from_stop_id=leg.from_stop_id,
                     to_stop_id=leg.to_stop_id,
-                    amount_paise=leg.amount_paise,
+                    amount_paise=amount,
                     walk_meters=leg.walk_meters,
                     walk_seconds=leg.walk_seconds,
                     polyline=leg.polyline,
@@ -124,13 +166,13 @@ class JourneyService:
                     google_line_name=leg.google_line_name,
                 )
             )
-        order = self.razorpay.create_order(total_amount_paise, receipt=f"j_{journey.id}")
+        order = self.razorpay.create_order(server_total, receipt=f"j_{journey.id}")
         self.payments.add(
             Payment(
                 journey_id=journey.id,
                 user_id=user_id,
                 razorpay_order_id=order["id"],
-                amount_paise=total_amount_paise,
+                amount_paise=server_total,
                 status=PaymentStatus.CREATED.value,
             )
         )
@@ -139,7 +181,7 @@ class JourneyService:
         return CreateJourneyResponse(
             journey_id=journey.id,
             order_id=order["id"],
-            amount_paise=total_amount_paise,
+            amount_paise=server_total,
             razorpay_key_id=self.settings.razorpay_key_id,
             status=JourneyStatus.PENDING_PAYMENT.value,
             payment_mode=mode,
@@ -265,8 +307,9 @@ class TicketService:
         if existing:
             return existing
         ticket_id = uuid4()
-        ticket_number = f"TB{datetime.now(UTC).strftime('%y%m%d')}{str(ticket_id)[:8].upper()}"
-        valid_until = datetime.now(UTC) + timedelta(hours=self.settings.ticket_valid_hours)
+        now = datetime.now(UTC)
+        ticket_number = f"TB{now.strftime('%y%m%d%H%M%S')}{str(ticket_id)[:6].upper()}"
+        valid_until = now + timedelta(hours=self.settings.ticket_valid_hours)
         qr = self._sign_qr(ticket_id, journey.id, valid_until)
         ticket = Ticket(
             id=ticket_id,
@@ -275,6 +318,7 @@ class TicketService:
             total_amount_paise=journey.total_amount_paise,
             qr_payload=qr,
             status=TicketStatus.ISSUED.value,
+            booked_at=now,
             valid_until=valid_until,
         )
         return self.tickets.add(ticket)

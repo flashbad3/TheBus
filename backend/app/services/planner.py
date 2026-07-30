@@ -1,10 +1,18 @@
+"""
+Phase 2 journey planner.
+
+Google Routes API (TRANSIT) answers: which buses and stops between A → B?
+If Google is unavailable (no key / 503 / empty), InternalPlanner searches Neon route_stops.
+TheBus answers: how much does each BUS leg cost (from Neon fares) and the cumulative total?
+"""
+
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
@@ -19,93 +27,173 @@ from app.schemas.planner import (
     PlanLegOut,
     StopRef,
 )
+from app.services.internal_planner import InternalPlanner
+
+# Fields we need back from Google (billing is based on the mask — request only what we use).
+# Docs: https://developers.google.com/maps/documentation/routes/transit-route
+_TRANSIT_FIELD_MASK = ",".join(
+    [
+        "routes.legs.steps.travelMode",
+        "routes.legs.steps.transitDetails",
+        "routes.legs.steps.distanceMeters",
+        "routes.legs.steps.staticDuration",
+        "routes.legs.steps.polyline",
+        "routes.legs.steps.navigationInstruction",
+        "routes.legs.steps.startLocation",
+        "routes.legs.steps.endLocation",
+    ]
+)
 
 
 class GoogleRoutesClient:
+    """HTTP client for Google Routes API computeRoutes (TRANSIT / BUS)."""
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._mock = not settings.google_routes_api_key
 
     def compute_transit_route(
-        self, origin_lat: float, origin_lng: float, dest_lat: float, dest_lng: float
+        self,
+        origin_lat: float,
+        origin_lng: float,
+        dest_lat: float,
+        dest_lng: float,
+        departure_time: str | None = None,
     ) -> list[dict[str, Any]]:
-        if self._mock:
-            return self._mock_steps(origin_lat, origin_lng, dest_lat, dest_lng)
+        """
+        Call Google and return the flat list of *steps* from the first route.
+
+        Raises:
+          503 if API key missing or Google HTTP error
+          409 if Google returns no transit route
+        """
+        api_key = (self.settings.google_routes_api_key or "").strip()
+        if not api_key:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "GOOGLE_ROUTES_API_KEY is not set. "
+                    "Add a Routes API key to .env (see docs/GOOGLE-ROUTES-API-INTEGRATION.md)."
+                ),
+            )
+
+        # --- DISABLED mock path (kept for learning / emergency offline UI only) ---
+        # Previously, when the key was empty we returned a fake Majestic→Silk→EC
+        # corridor via `_mock_steps(...)`. Phase 2 requires real Google Transit.
+        # To temporarily re-enable for offline UI work only:
+        #   1. Uncomment the two lines below
+        #   2. Uncomment `_mock_steps` at the bottom of this class
+        # if not api_key:
+        #     return self._mock_steps(origin_lat, origin_lng, dest_lat, dest_lng)
+        # --- end disabled mock ---
+
         url = "https://routes.googleapis.com/directions/v2:computeRoutes"
         headers = {
             "Content-Type": "application/json",
-            "X-Goog-Api-Key": self.settings.google_routes_api_key,
-            "X-Goog-FieldMask": "routes.legs.steps,routes.legs.distanceMeters,routes.legs.duration",
+            "X-Goog-Api-Key": api_key,
+            "X-Goog-FieldMask": _TRANSIT_FIELD_MASK,
         }
-        body = {
+        # Prefer bus over metro/train for TheBus ticketing.
+        body: dict[str, Any] = {
             "origin": {"location": {"latLng": {"latitude": origin_lat, "longitude": origin_lng}}},
             "destination": {
                 "location": {"latLng": {"latitude": dest_lat, "longitude": dest_lng}}
             },
             "travelMode": "TRANSIT",
+            "transitPreferences": {
+                "allowedTravelModes": ["BUS"],
+            },
         }
-        with httpx.Client(timeout=15.0) as client:
+        # Optional RFC3339 departure, e.g. "2026-07-30T10:00:00Z"
+        if departure_time:
+            body["departureTime"] = departure_time
+
+        with httpx.Client(timeout=20.0) as client:
             resp = client.post(url, headers=headers, json=body)
             if resp.status_code >= 400:
-                raise HTTPException(status_code=503, detail="Planner upstream failure")
+                # Surface a short Google message when present (helps debug billing / API enablement).
+                detail = "Planner upstream failure"
+                try:
+                    err = resp.json()
+                    msg = (err.get("error") or {}).get("message") or err.get("message")
+                    if msg:
+                        detail = f"Planner upstream failure: {msg}"
+                except Exception:  # noqa: BLE001
+                    detail = f"Planner upstream failure (HTTP {resp.status_code})"
+                raise HTTPException(status_code=503, detail=detail)
             data = resp.json()
+
         routes = data.get("routes") or []
         if not routes:
             raise HTTPException(status_code=409, detail="No transit route found")
-        steps = []
+
+        # Google returns routes → legs → steps. We flatten steps for matching/pricing.
+        steps: list[dict[str, Any]] = []
         for leg in routes[0].get("legs", []):
             steps.extend(leg.get("steps", []))
         return steps
 
-    def _mock_steps(
-        self, origin_lat: float, origin_lng: float, dest_lat: float, dest_lng: float
-    ) -> list[dict[str, Any]]:
-        """Deterministic demo corridor for local unit tests (Majestic → EC via Silk)."""
-        return [
-            {
-                "travelMode": "TRANSIT",
-                "transitDetails": {
-                    "stopDetails": {
-                        "departureStop": {
-                            "name": "Kempegowda Bus Station",
-                            "location": {"latLng": {"latitude": 12.9767, "longitude": 77.5713}},
-                        },
-                        "arrivalStop": {
-                            "name": "Silk Board",
-                            "location": {"latLng": {"latitude": 12.9177, "longitude": 77.6238}},
-                        },
-                    },
-                    "transitLine": {"nameShort": "335E", "name": "Majestic - Electronic City"},
-                },
-                "navigationInstruction": {"instructions": "Board 335E towards Electronic City"},
-            },
-            {
-                "travelMode": "WALK",
-                "distanceMeters": 350,
-                "staticDuration": "300s",
-                "polyline": {"encodedPolyline": "mock_walk"},
-                "navigationInstruction": {"instructions": "Walk to connecting stand"},
-                "startLocation": {"latLng": {"latitude": 12.9177, "longitude": 77.6238}},
-                "endLocation": {"latLng": {"latitude": 12.9180, "longitude": 77.6245}},
-            },
-            {
-                "travelMode": "TRANSIT",
-                "transitDetails": {
-                    "stopDetails": {
-                        "departureStop": {
-                            "name": "Silk Board",
-                            "location": {"latLng": {"latitude": 12.9177, "longitude": 77.6238}},
-                        },
-                        "arrivalStop": {
-                            "name": "Electronic City",
-                            "location": {"latLng": {"latitude": 12.8452, "longitude": 77.6600}},
-                        },
-                    },
-                    "transitLine": {"nameShort": "335E", "name": "Majestic - Electronic City"},
-                },
-                "navigationInstruction": {"instructions": "Board 335E to Electronic City"},
-            },
-        ]
+    # ------------------------------------------------------------------
+    # COMMENTED MOCK — do not delete (learning / offline reference)
+    # ------------------------------------------------------------------
+    # What this was: a hard-coded Majestic → Silk Board → Electronic City
+    # walk+bus corridor so Plan worked without a Google key.
+    # Why disabled: product now uses real Google Transit for bus codes + stops.
+    # How to re-enable temporarily: uncomment this method and the call site above.
+    #
+    # def _mock_steps(
+    #     self, origin_lat: float, origin_lng: float, dest_lat: float, dest_lng: float
+    # ) -> list[dict[str, Any]]:
+    #     """Deterministic demo corridor (Majestic → EC via Silk). NOT used in production."""
+    #     return [
+    #         {
+    #             "travelMode": "TRANSIT",
+    #             "transitDetails": {
+    #                 "stopDetails": {
+    #                     "departureStop": {
+    #                         "name": "Kempegowda Bus Station",
+    #                         "location": {"latLng": {"latitude": 12.9767, "longitude": 77.5713}},
+    #                     },
+    #                     "arrivalStop": {
+    #                         "name": "Silk Board",
+    #                         "location": {"latLng": {"latitude": 12.9177, "longitude": 77.6238}},
+    #                     },
+    #                 },
+    #                 "transitLine": {"nameShort": "335E", "name": "Majestic - Electronic City"},
+    #             },
+    #             "navigationInstruction": {"instructions": "Board 335E towards Electronic City"},
+    #         },
+    #         {
+    #             "travelMode": "WALK",
+    #             "distanceMeters": 350,
+    #             "staticDuration": "300s",
+    #             "polyline": {"encodedPolyline": "mock_walk"},
+    #             "navigationInstruction": {"instructions": "Walk to connecting stand"},
+    #             "startLocation": {"latLng": {"latitude": 12.9177, "longitude": 77.6238}},
+    #             "endLocation": {"latLng": {"latitude": 12.9180, "longitude": 77.6245}},
+    #         },
+    #         {
+    #             "travelMode": "TRANSIT",
+    #             "transitDetails": {
+    #                 "stopDetails": {
+    #                     "departureStop": {
+    #                         "name": "Silk Board",
+    #                         "location": {"latLng": {"latitude": 12.9177, "longitude": 77.6238}},
+    #                     },
+    #                     "arrivalStop": {
+    #                         "name": "Electronic City",
+    #                         "location": {"latLng": {"latitude": 12.8452, "longitude": 77.6600}},
+    #                     },
+    #                 },
+    #                 "transitLine": {"nameShort": "335E", "name": "Majestic - Electronic City"},
+    #             },
+    #             "navigationInstruction": {"instructions": "Board 335E to Electronic City"},
+    #         },
+    #     ]
+
+
+def _normalize_line_name(name: str) -> str:
+    """Collapse spaces / case so '335e' and '335E' match aliases and route codes."""
+    return re.sub(r"\s+", " ", (name or "").strip()).upper()
 
 
 class PlannerService:
@@ -121,26 +209,60 @@ class PlannerService:
         self.google = google or GoogleRoutesClient(settings)
 
     def plan(self, req: PlanJourneyRequest) -> PlanJourneyResponse:
+        """
+        Prefer Google TRANSIT; on missing key / upstream failure / no route,
+        fall back to InternalPlanner (Neon route_stops + fares).
+        """
         cache_key = self._cache_key(req)
         cached = self._get_cache(cache_key)
         if cached:
             return PlanJourneyResponse.model_validate(cached)
 
-        steps = self.google.compute_transit_route(
-            req.origin.lat, req.origin.lng, req.destination.lat, req.destination.lng
-        )
+        steps: list[dict[str, Any]] | None = None
+        try:
+            steps = self.google.compute_transit_route(
+                req.origin.lat,
+                req.origin.lng,
+                req.destination.lat,
+                req.destination.lng,
+                departure_time=req.departure_time,
+            )
+        except HTTPException as exc:
+            # Fall back for missing key, Google errors, or empty transit result
+            if exc.status_code not in (503, 409):
+                raise
+            steps = None
+
+        if steps is not None:
+            resp = self._plan_from_google_steps(steps)
+        else:
+            resp = InternalPlanner(self.db, self.settings).plan(
+                req.origin.lat,
+                req.origin.lng,
+                req.destination.lat,
+                req.destination.lng,
+            )
+
+        self._set_cache(cache_key, resp.model_dump(mode="json"))
+        return resp
+
+    def _plan_from_google_steps(self, steps: list[dict[str, Any]]) -> PlanJourneyResponse:
+        """Match Google steps to Neon and price BUS legs."""
         legs: list[PlanLegOut] = []
+        unpriced: list[int] = []
         seq = 1
-        payable = True
         total = 0
+
         for step in steps:
             mode = (step.get("travelMode") or "").upper()
-            if mode == "WALK" or step.get("travelMode") == "WALK":
+
+            # --- WALK transfer between buses (never adds to payable total) ---
+            if mode == "WALK":
                 walk_m = int(step.get("distanceMeters") or 0)
                 dur = step.get("staticDuration") or "0s"
                 walk_s = int(str(dur).rstrip("s") or 0)
-                start = step.get("startLocation", {}).get("latLng", {})
-                end = step.get("endLocation", {}).get("latLng", {})
+                start = (step.get("startLocation") or {}).get("latLng") or {}
+                end = (step.get("endLocation") or {}).get("latLng") or {}
                 legs.append(
                     PlanLegOut(
                         sequence=seq,
@@ -167,18 +289,22 @@ class PlannerService:
                 seq += 1
                 continue
 
+            # --- TRANSIT step: treat as BUS for TheBus (we asked Google for BUS only) ---
             details = step.get("transitDetails") or {}
             stop_details = details.get("stopDetails") or {}
             dep = stop_details.get("departureStop") or {}
             arr = stop_details.get("arrivalStop") or {}
             line = details.get("transitLine") or {}
             line_name = line.get("nameShort") or line.get("name") or ""
+
             from_stop = self._match_stop(dep)
             to_stop = self._match_stop(arr)
             route = self._match_route(line_name)
+
             amount = 0
             route_id = None
             route_code = None
+            priced = False
             if route and from_stop and to_stop:
                 route_id = route.id
                 route_code = route.code
@@ -186,10 +312,10 @@ class PlannerService:
                 if fare:
                     amount = fare.amount_paise
                     total += amount
-                else:
-                    payable = False
-            else:
-                payable = False
+                    priced = True
+
+            if not priced:
+                unpriced.append(seq)
 
             legs.append(
                 PlanLegOut(
@@ -197,7 +323,7 @@ class PlannerService:
                     leg_type="BUS",
                     route_id=route_id,
                     route_code=route_code,
-                    google_line_name=line_name,
+                    google_line_name=line_name or None,
                     from_stop=StopRef(
                         id=from_stop.id if from_stop else None,
                         code=from_stop.code if from_stop else None,
@@ -220,53 +346,83 @@ class PlannerService:
             )
             seq += 1
 
-        if not any(l.leg_type == "BUS" for l in legs):
-            payable = False
+        has_bus = any(l.leg_type == "BUS" for l in legs)
+        payable = has_bus and len(unpriced) == 0 and total > 0
 
-        resp = PlanJourneyResponse(
-            planner_engine=self.settings.planner_engine,
+        return PlanJourneyResponse(
+            planner_engine="google",
             legs=legs,
-            total_amount_paise=total if payable else total,
+            total_amount_paise=total,
             amount_display=f"₹{total / 100:.0f}",
-            payable=payable and total > 0,
+            payable=payable,
+            unpriced_bus_legs=unpriced,
         )
-        self._set_cache(cache_key, resp.model_dump(mode="json"))
-        return resp
 
     def _match_stop(self, google_stop: dict[str, Any]):
+        """
+        Map a Google departure/arrival stop to our `stops` row.
+
+        Prefer nearest stop within boarding_radius_meters (lat/lng).
+        If none in radius, try fuzzy name containment as a last resort.
+        """
         loc = (google_stop.get("location") or {}).get("latLng") or {}
         lat, lng = loc.get("latitude"), loc.get("longitude")
-        name = (google_stop.get("name") or "").lower()
+        name = (google_stop.get("name") or "").strip().lower()
+        radius = float(self.settings.boarding_radius_meters or 250.0)
+
         best = None
-        best_d = 250.0
-        for stop in self.transit.list_stops():
-            if name and name in stop.name.lower():
-                return stop
-            if lat is None or lng is None:
-                continue
-            d = haversine_m(float(lat), float(lng), stop.lat, stop.lng)
-            if d < best_d:
-                best_d = d
-                best = stop
-        return best
+        best_d = float("inf")
+        stops = self.transit.list_stops()
+
+        if lat is not None and lng is not None:
+            for stop in stops:
+                d = haversine_m(float(lat), float(lng), stop.lat, stop.lng)
+                if d < best_d and d <= radius:
+                    best_d = d
+                    best = stop
+            if best:
+                return best
+
+        # Fallback: substring name match (ops can tighten with more stop rows / aliases)
+        if name:
+            for stop in stops:
+                sn = stop.name.lower()
+                if name in sn or sn in name:
+                    return stop
+        return None
 
     def _match_route(self, line_name: str):
+        """Map Google transitLine nameShort/name → our routes.code via aliases."""
         if not line_name:
             return None
-        alias = self.transit.get_route_alias(line_name)
+        normalized = _normalize_line_name(line_name)
+        alias = self.transit.get_route_alias(line_name) or self.transit.get_route_alias(normalized)
+        # Also try case-insensitive scan of aliases when exact miss
+        if not alias:
+            alias = self.transit.find_route_alias_normalized(normalized)
         code = alias.route_code if alias else line_name
-        return self.transit.get_route_by_code(code)
+        route = self.transit.get_route_by_code(code)
+        if route:
+            return route
+        return self.transit.get_route_by_code_normalized(normalized)
 
     def _cache_key(self, req: PlanJourneyRequest) -> str:
+        # 10-minute time bucket + rounded coords → fewer duplicate Google billable calls
         bucket = int(datetime.now(UTC).timestamp() // 600)
-        raw = f"{req.origin.lat:.4f},{req.origin.lng:.4f}->{req.destination.lat:.4f},{req.destination.lng:.4f}:{bucket}"
+        raw = (
+            f"{req.origin.lat:.4f},{req.origin.lng:.4f}->"
+            f"{req.destination.lat:.4f},{req.destination.lng:.4f}:{bucket}"
+        )
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def _get_cache(self, key: str) -> dict | None:
         row = self.db.query(PlannerCache).filter(PlannerCache.cache_key == key).one_or_none()
         if not row:
             return None
-        if row.expires_at.replace(tzinfo=UTC) < datetime.now(UTC):
+        expires = row.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=UTC)
+        if expires < datetime.now(UTC):
             return None
         return json.loads(row.plan_json)
 

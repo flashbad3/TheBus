@@ -88,7 +88,7 @@ class TicketRepository:
             .join(Journey)
             .options(joinedload(Ticket.journey).joinedload(Journey.legs))
             .filter(Journey.user_id == user_id)
-            .order_by(Ticket.booked_at.desc(), Ticket.id.desc())
+            .order_by(Ticket.booked_at.desc(), Ticket.ticket_number.desc())
         )
         if scope == "current":
             latest = q.first()

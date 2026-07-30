@@ -144,6 +144,8 @@ data class PlanResponse(
     @Json(name = "total_amount_paise") val totalAmountPaise: Int,
     @Json(name = "amount_display") val amountDisplay: String,
     val payable: Boolean,
+    /** BUS leg sequences we could not price from Neon — Pay stays disabled */
+    @Json(name = "unpriced_bus_legs") val unpricedBusLegs: List<Int> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)

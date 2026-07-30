@@ -243,14 +243,16 @@ Walk never adds to payable total.
 
 ## 10. Phase 2 exit criteria
 
-- [ ] Plan from/to returns BUS+WALK legs from Google  
+- [ ] Plan from/to returns BUS+WALK legs from **real Google** (`GOOGLE_ROUTES_API_KEY`)  
 - [ ] Matched BUS legs priced from our DB  
-- [ ] One payment = cumulative total  
+- [ ] One payment = cumulative total (server reprice on create)  
 - [ ] One ticket shows all legs  
 - [ ] Android Plan + Ticket work  
-- [ ] PWA Plan + Pay + Ticket work  
-- [ ] Unpriced leg blocks Pay safely  
+- [ ] PWA Plan + Approve & pay + Ticket work  
+- [ ] Unpriced leg blocks Pay safely (`unpriced_bus_legs`)  
 - [ ] NFC Phase 1 path still works (regression)  
+
+Integration deep dive: [GOOGLE-ROUTES-API-INTEGRATION.md](GOOGLE-ROUTES-API-INTEGRATION.md).
 
 ---
 

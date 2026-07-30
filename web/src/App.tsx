@@ -312,6 +312,7 @@ function PlanPage() {
   const [params] = useSearchParams();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const nav = useNavigate();
 
   useEffect(() => {
@@ -327,6 +328,8 @@ function PlanPage() {
   }, [params]);
 
   async function runDefault() {
+    setErr(null);
+    setBusy(true);
     try {
       setPlan(
         await api.plan(
@@ -336,51 +339,81 @@ function PlanPage() {
       );
     } catch (e) {
       setErr(String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function checkout() {
+  /** Approve cumulative fare → create journey (server reprices) → mock/Razorpay confirm → ticket */
+  async function approveAndPay() {
     if (!plan?.payable) return;
-    const legs = plan.legs.map((l) => ({
-      sequence: l.sequence,
-      leg_type: l.leg_type,
-      route_id: l.route_id ?? null,
-      from_stop_id: l.from_stop.id ?? null,
-      to_stop_id: l.to_stop.id ?? null,
-      amount_paise: l.amount_paise,
-      walk_meters: l.walk_meters,
-      walk_seconds: l.walk_seconds,
-      instructions: l.instructions ?? "",
-      google_line_name: l.google_line_name,
-    }));
-    const j = await api.createPlanJourney(legs, plan.total_amount_paise);
-    const t = await api.confirm(j.journey_id, j.order_id);
-    nav("/ticket", { state: t });
+    setBusy(true);
+    setErr(null);
+    try {
+      const legs = plan.legs.map((l) => ({
+        sequence: l.sequence,
+        leg_type: l.leg_type,
+        route_id: l.route_id ?? null,
+        from_stop_id: l.from_stop.id ?? null,
+        to_stop_id: l.to_stop.id ?? null,
+        amount_paise: l.amount_paise,
+        walk_meters: l.walk_meters,
+        walk_seconds: l.walk_seconds,
+        instructions: l.instructions ?? "",
+        google_line_name: l.google_line_name,
+      }));
+      const j = await api.createPlanJourney(legs, plan.total_amount_paise);
+      const t = await api.confirm(j.journey_id, j.order_id);
+      nav("/ticket", { state: t });
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <div>
-      <p className="brand">Plan</p>
+      <p className="brand">Plan a trip</p>
+      <p className="muted">
+        Google Transit finds buses + stops · TheBus prices each BUS leg from Neon · you approve the
+        total
+      </p>
       <p className="muted">Deep link: /plan?from=lat,lng&amp;to=lat,lng</p>
-      <button type="button" onClick={runDefault}>
-        Plan Majestic → Electronic City
+      <button type="button" disabled={busy} onClick={runDefault}>
+        {busy ? "Planning…" : "Plan Majestic → Electronic City"}
       </button>
       {err && <p className="err">{err}</p>}
       {plan && (
         <div className="card">
           <div>
-            {plan.amount_display} · payable={String(plan.payable)}
+            Total {plan.amount_display}
+            {plan.planner_engine ? ` · engine=${plan.planner_engine}` : ""}
           </div>
+          {!plan.payable && (
+            <p className="err">
+              Not payable yet
+              {(plan.unpriced_bus_legs?.length ?? 0) > 0
+                ? ` — unpriced BUS legs: ${plan.unpriced_bus_legs!.join(", ")} (add route/stop/fare
+                  or alias in config/bengaluru)`
+                : ""}
+            </p>
+          )}
           {plan.legs.map((l) => (
             <div className="row" key={l.sequence}>
               <span>
-                {l.sequence}. {l.leg_type} {l.from_stop.name} → {l.to_stop.name}
+                {l.sequence}. {l.leg_type}
+                {l.route_code ? ` ${l.route_code}` : l.google_line_name ? ` (${l.google_line_name})` : ""}{" "}
+                {l.from_stop.name} → {l.to_stop.name}
+                {l.leg_type === "WALK" && l.walk_meters != null ? ` · ${l.walk_meters}m` : ""}
               </span>
-              <span>₹{(l.amount_paise / 100).toFixed(0)}</span>
+              <span>
+                {l.leg_type === "WALK" ? "₹0" : `₹${(l.amount_paise / 100).toFixed(0)}`}
+              </span>
             </div>
           ))}
-          <button type="button" disabled={!plan.payable} onClick={checkout}>
-            Pay cumulative
+          <button type="button" disabled={!plan.payable || busy} onClick={approveAndPay}>
+            {plan.payable ? `Approve & pay ${plan.amount_display}` : "Approve & pay (disabled)"}
           </button>
         </div>
       )}
@@ -455,9 +488,11 @@ function TicketFromNav() {
         {stored.legs.map((l) => (
           <div key={l.sequence} className="row">
             <span>
-              {l.sequence}. {l.leg_type} {l.from_stop?.name} → {l.to_stop?.name}
+              {l.sequence}. {l.leg_type}
+              {l.route_code ? ` ${l.route_code}` : ""} {l.from_stop?.name} → {l.to_stop?.name}
+              {l.leg_type === "WALK" && l.walk_meters != null ? ` · ${l.walk_meters}m` : ""}
             </span>
-            <span>₹{(l.amount_paise / 100).toFixed(0)}</span>
+            <span>{l.leg_type === "WALK" ? "₹0" : `₹${(l.amount_paise / 100).toFixed(0)}`}</span>
           </div>
         ))}
       </div>

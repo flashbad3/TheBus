@@ -55,6 +55,10 @@ One-time setup (Neon, venv, CSV import) is in **§9** below. Full API request/re
 
 **Where website code is explained (button → API):** **§8 Webpage development** · [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md).
 
+**Phase 2 Google Transit (plan → price → approve pay):** **§19** below · [GOOGLE-ROUTES-API-INTEGRATION.md](GOOGLE-ROUTES-API-INTEGRATION.md) · [03-lld-phase2.md](03-lld-phase2.md).
+
+**All docs + reading order:** [README.md](README.md) (documentation index).
+
 ---
 
 ## 0. Foundations: Postgres, Docker, and Neon (read first)
@@ -153,7 +157,7 @@ After: a **working local prototype**:
 | Backend | FastAPI app, SQLAlchemy models, repositories, services, routers, Alembic migration, unit tests |
 | Config | Real Bengaluru sample CSVs + import CLI |
 | Payments | Razorpay client that **mocks** when secret is `replace_me` |
-| Planner (Phase 2) | `POST /journeys/plan` with mock Google TRANSIT steps for local use |
+| Planner (Phase 2) | `POST /journeys/plan` → **real Google Routes TRANSIT** when `GOOGLE_ROUTES_API_KEY` is set; price BUS legs from Neon; Approve & pay |
 | Android | Multi-module Compose app (Home / Plan / Tickets / Account) |
 | Web | PWA with same booking + plan + tickets flows |
 | CI | GitHub Actions: ruff + pytest on `backend/` |
@@ -218,7 +222,8 @@ These are **Python classes that map to DB tables** (SQLAlchemy ORM).
 | `config_import.py` | Validate CSV all-or-nothing and upsert into DB |
 | `journey.py` | Create journey, confirm payment, issue ticket |
 | `razorpay_client.py` | Create order + verify signature (real or **mock**) |
-| `planner.py` | Google Routes client (or mock) + match stops/fares |
+| `planner.py` | Google Routes client (live TRANSIT) + match stops/fares; mock path **commented** for learning |
+| `internal_planner.py` | Neon multi-leg fallback: common stops, **cheapest total fare** wins |
 
 ### 3.6 Schemas (`backend/app/schemas/`)
 
@@ -466,7 +471,16 @@ Used by: `scripts/seed_users.py`, Alembic `0003_seed_demo_users.py`, tests.
 | `verify_webhook_signature` | Webhook HMAC |
 | `mock_signature` / `mock_webhook_signature` | Local tests / web mock pay |
 
-##### `planner.py` — `PlannerService.plan` (+ optional Google Routes)
+##### `planner.py` — `PlannerService.plan` (+ live Google Routes TRANSIT)
+
+| Piece | What it does |
+|-------|--------------|
+| `GoogleRoutesClient.compute_transit_route` | `POST` Routes API with BUS preference + FieldMask; **503** if key missing |
+| `_mock_steps` | **Commented out** — old offline Majestic corridor (see code comments) |
+| `PlannerService.plan` | Parse steps → match route/stops → fare each BUS → `total` + `unpriced_bus_legs` |
+| Cache | `planner_cache` 15 minutes |
+
+Deep dive: [GOOGLE-ROUTES-API-INTEGRATION.md](GOOGLE-ROUTES-API-INTEGRATION.md).
 
 ##### `config_import.py` — `ConfigImportService.import_dir` — validate + upsert transit CSVs
 
@@ -652,7 +666,7 @@ JWT is stored in `localStorage` (`thebus_access_token`). Every later booking/tic
 | Finish pay | `POST /payments/confirm` | `payments.py` | `journey.PaymentService` | `payments`, `tickets`, `journeys.status` |
 | Poll pay | `GET /journeys/{id}` | `journeys.py` | `journey.JourneyService` | `journeys`, `payments`, `tickets` |
 | Ticket lists | `GET /tickets?scope=` | `tickets.py` | `journey.TicketService` | `tickets`⋈`journeys` |
-| Plan | `POST /journeys/plan` | `journeys.py` | `planner.py` | (read fares / mock legs) |
+| Plan | `POST /journeys/plan` | `journeys.py` | `planner.py` (+ `internal_planner.py` if Google fails) | Neon fares |
 
 #### Same stack, one request (mental model)
 
@@ -1513,14 +1527,15 @@ After **From** is chosen — returns boarding stop + payable **To** destinations
 
 ### 11.6 `POST /api/v1/journeys/plan`
 
-Phase 2 multi-leg plan (mock Google steps locally if no API key).
+Phase 2 multi-leg plan via **real Google Routes TRANSIT** (`GOOGLE_ROUTES_API_KEY` required). Pytest stubs Google with `tests/fixtures/google_transit_steps.json`.
 
 | | |
 |--|--|
 | **Router** | `routers/journeys.py` → `plan_journey` |
-| **Processing** | `services/planner.py` → `PlannerService.plan` (+ `GoogleRoutesClient` when key set) |
-| **Body** | `{ "origin": { "lat", "lng" }, "destination": { "lat", "lng" }, "departure_time?": "ISO-8601" }` |
-| **Response** | `{ "planner_engine", "legs": [...], "total_amount_paise", "amount_display", "payable" }` |
+| **Processing** | `services/planner.py` → `PlannerService.plan` + `GoogleRoutesClient` |
+| **Body** | `{ "origin": { "lat", "lng" }, "destination": { "lat", "lng" }, "departure_time?": "RFC3339" }` |
+| **Response** | `{ "planner_engine", "legs": [...], "total_amount_paise", "amount_display", "payable", "unpriced_bus_legs": [] }` |
+| **Docs** | [GOOGLE-ROUTES-API-INTEGRATION.md](GOOGLE-ROUTES-API-INTEGRATION.md) |
 
 ---
 
@@ -1940,7 +1955,9 @@ That is why ticket responses always include `legs[]` even when length is 1.
 |-----|-------|
 | [01-vision-and-scope.md](01-vision-and-scope.md) | Product principles |
 | [03-lld-phase1.md](03-lld-phase1.md) | Schema + NFC + payment LLD |
-| [03-lld-phase2.md](03-lld-phase2.md) | Google plan + multi-leg |
+| [GOOGLE-ROUTES-API-INTEGRATION.md](GOOGLE-ROUTES-API-INTEGRATION.md) | **Phase 2** — Routes API inputs, response → bus codes/stops, pricing, file map |
+| [03-lld-phase2.md](03-lld-phase2.md) | Google plan + multi-leg LLD |
+| [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §19 | Phase 2 learning notes (plan → approve pay) |
 | [BEGINNER-PYTHON-FASTAPI-GUIDE.md](BEGINNER-PYTHON-FASTAPI-GUIDE.md) | **Start here if new to Python/FastAPI/DB/UI** — line-by-line + screens |
 | [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §8 | **Webpage development** — button click → `api.ts` → HTTP |
 | [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md) | Short website click→API map |
@@ -1966,10 +1983,78 @@ That is why ticket responses always include `legs[]` even when length is 1.
 | Web blocked by CORS / `Failed to fetch` | Allow both `http://localhost:5173` **and** `http://127.0.0.1:5173` in `CORS_ORIGINS` (browsers treat them as different origins). Restart uvicorn after changing `.env`. |
 | Android cannot reach API | Use `10.0.2.2` on emulator, not `127.0.0.1` |
 | Editing models but DB unchanged | Run a new Alembic migration / `alembic upgrade head` |
-| Opened web but blank / fetch errors | Start API on `:8000` **before** Vite; use http://127.0.0.1:5173 |
+| Plan 503 / missing key | Set `GOOGLE_ROUTES_API_KEY` in `.env` + `backend/.env`; enable Routes API in Cloud Console; see [GOOGLE-ROUTES-API-INTEGRATION.md](GOOGLE-ROUTES-API-INTEGRATION.md) |
+| Plan `payable: false` | Google path OK but Neon missing fare/alias/stop — check `unpriced_bus_legs` + `google_line_name` |
 
 ---
 
 ## 18. One-sentence recap
 
 The agent built a **local FastAPI ticketing backend** (multi-bus CSVs, mock/real Razorpay, journey poll), plus **Android** and **Web** clients that call the same `/api/v1` — open **http://127.0.0.1:5173** after starting uvicorn, and walk pay→ticket in the UI or Bruno.
+
+---
+
+## 19. Phase 2 learning notes — Google Transit → price → Approve & pay
+
+### Idea in one paragraph
+
+Google answers **“which buses and stops get me from A to B?”** (when the Routes key works).  
+If Google is down or you have no key, **`InternalPlanner`** builds a path from Neon `route_stops` + `fares` instead (`planner_engine: "internal"`).  
+Among every feasible multi-leg combination (up to `PLANNER_MAX_TRANSFERS`), TheBus **always picks the lowest total fare**, then shows a cumulative total for **Approve & pay**.
+
+### Seed network (10 routes)
+
+See [`config/bengaluru/SAMPLE-DATA.md`](../config/bengaluru/SAMPLE-DATA.md): `335E`, `201A`, `500D`, `500DR`, `356C`, `V335E`, `43`, `43R`, `MF1`, `G4` — hubs at **Silk Board**, **Hebbal**, **Marathahalli**, **Majestic**.
+
+| Demo OD | Typical legs |
+|---------|----------------|
+| Majestic → EC | 1 × `335E` |
+| Banashankari → EC | 2 (via Silk) |
+| **Yelahanka → EC** | **3–4** (e.g. `43R` → `500DR` → `335E`) |
+
+Regenerate fares: `python scripts/generate_bengaluru_fares.py` then `python scripts/import_transit.py --dir config/bengaluru`.
+
+### Click path (web) — Plan screen → scripts
+
+1. Login → nav **Plan** → http://127.0.0.1:5173/plan  
+2. Button **Plan Majestic → Electronic City** (or deep link `?from=lat,lng&to=lat,lng`)  
+   - `App.tsx` `runDefault` / `useEffect` → `api.plan` (`web/src/api.ts`)  
+   - `POST /api/v1/journeys/plan` → `routers/journeys.py` → `PlannerService.plan`  
+   - Tries Google (`GoogleRoutesClient`); on failure → `InternalPlanner.plan` (**cheapest** path)  
+3. UI lists each BUS ₹ + WALK ₹0 + **Total** (`planner_engine` = `google` \| `internal`)  
+4. **Approve & pay** → `approveAndPay` → `api.createPlanJourney` → `JourneyService.create_from_plan` (server reprice) → `api.confirm` → Ticket screen  
+
+### Screen → API → Python (Plan path)
+
+| Screen / click | Trigger in code | HTTP | Python |
+|----------------|-----------------|------|--------|
+| Plan page load (deep link) | `PlanPage` `useEffect` | `POST /journeys/plan` | `planner.py` → optional `internal_planner.py` |
+| Plan Majestic→EC | `runDefault` | same | same |
+| Approve & pay | `approveAndPay` | `POST /journeys` + `POST /payments/confirm` | `journey.create_from_plan` → `PaymentService.confirm` → `TicketService.issue` |
+
+Full screen catalog: [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md) · webpage buttons: [WEBPAGE-DEVELOPMENT.md](WEBPAGE-DEVELOPMENT.md).
+
+### Python you should open
+
+| File | Why |
+|------|-----|
+| `backend/app/services/planner.py` | Google first; on 503/409 → internal |
+| `backend/app/services/internal_planner.py` | Same-route or common-stop loop; **min fare** wins |
+| `backend/app/services/journey.py` → `create_from_plan` | Server reprice before payment |
+| `scripts/generate_bengaluru_fares.py` | Rebuild `fares.csv` from hop distances |
+| `config/bengaluru/*` | 10 routes, stops, buses, aliases |
+
+### Env
+
+```env
+GOOGLE_ROUTES_API_KEY=...   # preferred; empty/fail → internal
+PLANNER_MAX_TRANSFERS=4     # allow 3–4 BUS legs
+BOARDING_RADIUS_METERS=200
+```
+
+### Internal planner rules
+
+1. Snap From/To to nearest Neon stops.  
+2. Explore route combinations (direct + transfers at **common stops**).  
+3. **Choose the combination with the lowest total `fares` sum** (tie-break: fewer transfers).  
+4. `payable: false` if any BUS leg has no fare row.

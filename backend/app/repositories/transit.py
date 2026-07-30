@@ -38,8 +38,26 @@ class TransitRepository:
     def list_stops(self) -> list[Stop]:
         return self.db.query(Stop).all()
 
+    def list_active_routes(self) -> list[Route]:
+        return (
+            self.db.query(Route)
+            .filter(Route.active.is_(True))
+            .order_by(Route.code)
+            .all()
+        )
+
     def get_route_by_code(self, code: str) -> Route | None:
         return self.db.query(Route).filter(Route.code == code).one_or_none()
+
+    def get_route_by_code_normalized(self, normalized_code: str) -> Route | None:
+        """Case-insensitive route code match (Google may return '335e')."""
+        needle = (normalized_code or "").strip().upper()
+        if not needle:
+            return None
+        for route in self.db.query(Route).all():
+            if (route.code or "").strip().upper() == needle:
+                return route
+        return None
 
     def get_route_stops(self, route_id: UUID) -> list[RouteStop]:
         return (
@@ -71,6 +89,17 @@ class TransitRepository:
             .filter(RouteAlias.google_line_name == google_line_name)
             .one_or_none()
         )
+
+    def find_route_alias_normalized(self, normalized_name: str) -> RouteAlias | None:
+        """Match alias ignoring case/extra spaces (Google line names vary)."""
+        needle = (normalized_name or "").strip().upper()
+        if not needle:
+            return None
+        for alias in self.db.query(RouteAlias).all():
+            key = " ".join((alias.google_line_name or "").split()).upper()
+            if key == needle:
+                return alias
+        return None
 
     def nearest_stop(
         self, route_id: UUID, lat: float, lng: float, max_meters: float

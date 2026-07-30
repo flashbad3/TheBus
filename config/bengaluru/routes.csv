@@ -1,3 +1,11 @@
 route_code,name
-335E,Majestic - Electronic City
+335E,Majestic - Electronic City (prototype corridor)
 201A,Majestic - Silk Board Express
+500D,Banashankari TTMC - Hebbal (via Silk / ORR)
+500DR,Hebbal - Banashankari TTMC (ORR reverse)
+356C,Marathahalli - Electronic City Phase 1 (via Silk)
+V335E,Majestic - ITPL (BMTC 335-E style)
+43,Majestic - Yelahanka (via Hebbal)
+43R,Yelahanka - Majestic (via Hebbal)
+MF1,Majestic - Whitefield / ITPL
+G4,Shivajinagar - Banashankari (via Majestic / Jayanagar)

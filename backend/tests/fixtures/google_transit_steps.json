@@ -1,0 +1,51 @@
+[
+  {
+    "travelMode": "TRANSIT",
+    "transitDetails": {
+      "stopDetails": {
+        "departureStop": {
+          "name": "Kempegowda Bus Station",
+          "location": { "latLng": { "latitude": 12.9767, "longitude": 77.5713 } }
+        },
+        "arrivalStop": {
+          "name": "Silk Board",
+          "location": { "latLng": { "latitude": 12.9177, "longitude": 77.6238 } }
+        }
+      },
+      "transitLine": {
+        "nameShort": "335E",
+        "name": "Majestic - Electronic City"
+      }
+    },
+    "navigationInstruction": { "instructions": "Board 335E towards Electronic City" }
+  },
+  {
+    "travelMode": "WALK",
+    "distanceMeters": 350,
+    "staticDuration": "300s",
+    "polyline": { "encodedPolyline": "fixture_walk" },
+    "navigationInstruction": { "instructions": "Walk to connecting stand" },
+    "startLocation": { "latLng": { "latitude": 12.9177, "longitude": 77.6238 } },
+    "endLocation": { "latLng": { "latitude": 12.9180, "longitude": 77.6245 } }
+  },
+  {
+    "travelMode": "TRANSIT",
+    "transitDetails": {
+      "stopDetails": {
+        "departureStop": {
+          "name": "Silk Board",
+          "location": { "latLng": { "latitude": 12.9177, "longitude": 77.6238 } }
+        },
+        "arrivalStop": {
+          "name": "Electronic City",
+          "location": { "latLng": { "latitude": 12.8452, "longitude": 77.6600 } }
+        }
+      },
+      "transitLine": {
+        "nameShort": "335E",
+        "name": "Majestic - Electronic City"
+      }
+    },
+    "navigationInstruction": { "instructions": "Board 335E to Electronic City" }
+  }
+]

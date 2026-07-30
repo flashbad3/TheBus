@@ -121,9 +121,11 @@ export type Ticket = {
   legs: {
     sequence: number;
     leg_type: string;
+    route_code?: string;
     from_stop?: { name?: string };
     to_stop?: { name?: string };
     amount_paise: number;
+    walk_meters?: number;
   }[];
 };
 
@@ -143,13 +145,17 @@ export function formatPurchasedAt(iso?: string): string {
 }
 
 export type Plan = {
+  planner_engine?: string;
   payable: boolean;
   total_amount_paise: number;
   amount_display: string;
+  /** BUS leg sequence numbers that could not be priced from Neon */
+  unpriced_bus_legs?: number[];
   legs: {
     sequence: number;
     leg_type: string;
     route_id?: string;
+    route_code?: string;
     from_stop: { id?: string; name: string };
     to_stop: { id?: string; name: string };
     amount_paise: number;

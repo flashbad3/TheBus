@@ -18,6 +18,8 @@ os.environ.setdefault("RAZORPAY_WEBHOOK_SECRET", "replace_me")
 os.environ.setdefault("ADMIN_API_KEY", "test-admin")
 os.environ.setdefault("JWT_SECRET", "test-jwt")
 os.environ.setdefault("TICKET_HMAC_SECRET", "test-ticket")
+# Tests never call live Google — planner is patched to a recorded steps fixture.
+os.environ.setdefault("GOOGLE_ROUTES_API_KEY", "test-fixture-not-a-real-key")
 
 from app.core.db import Base, get_db
 from app.core.settings import get_settings
@@ -65,6 +67,25 @@ def db_session() -> Generator[Session, None, None]:
 
 @pytest.fixture()
 def client(db_session: Session) -> Generator[TestClient, None, None]:
+    """HTTP client with DB override + Google Routes stubbed from fixture JSON."""
+    import json
+    from unittest.mock import patch
+
+    from app.services.planner import GoogleRoutesClient
+
+    fixture_path = Path(__file__).resolve().parent / "fixtures" / "google_transit_steps.json"
+    steps = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    def _fake_compute(
+        self: GoogleRoutesClient,
+        origin_lat: float,
+        origin_lng: float,
+        dest_lat: float,
+        dest_lng: float,
+        departure_time: str | None = None,
+    ) -> list:
+        return steps
+
     def _override() -> Generator[Session, None, None]:
         try:
             yield db_session
@@ -72,8 +93,9 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
             pass
 
     app.dependency_overrides[get_db] = _override
-    with TestClient(app) as c:
-        yield c
+    with patch.object(GoogleRoutesClient, "compute_transit_route", _fake_compute):
+        with TestClient(app) as c:
+            yield c
     app.dependency_overrides.clear()
 
 

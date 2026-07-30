@@ -35,9 +35,11 @@ pytest -q
 
 ## Docs
 
-See [docs/](docs/) — vision, HLD, LLD, API, ADO stories, [demo](docs/demo-phase1.md), [exit gate](docs/phase1-exit-gate.md).
+**Documentation index (read this first for links + reading order):** [docs/README.md](docs/README.md)
 
-**New to the codebase?** Start here: [docs/LEARNING-GUIDE.md](docs/LEARNING-GUIDE.md) (what was built, FastAPI layers, Alembic, mock Razorpay, Android/Web, Bruno API testing).
+Also: vision, HLD, LLD, API, ADO stories, [demo](docs/demo-phase1.md), [exit gate](docs/phase1-exit-gate.md).
+
+**New to the codebase?** [docs/LEARNING-GUIDE.md](docs/LEARNING-GUIDE.md) · beginners: [docs/BEGINNER-PYTHON-FASTAPI-GUIDE.md](docs/BEGINNER-PYTHON-FASTAPI-GUIDE.md).
 
 ## Stack
 

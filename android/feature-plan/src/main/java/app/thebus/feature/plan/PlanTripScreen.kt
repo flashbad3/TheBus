@@ -57,16 +57,24 @@ fun PlanTripScreen(api: TheBusApi, onPayablePlan: (PlanResponse) -> Unit) {
         }) { Text("Plan") }
         error?.let { Text(it) }
         plan?.let { p ->
-            Text("Total ${p.amountDisplay} · payable=${p.payable}")
+            Text("Total ${p.amountDisplay} · engine=${p.plannerEngine}")
+            if (!p.payable && p.unpricedBusLegs.isNotEmpty()) {
+                Text("Unpriced BUS legs: ${p.unpricedBusLegs.joinToString()}")
+            }
             LazyColumn {
                 items(p.legs) { leg ->
-                    Text("${leg.sequence}. ${leg.legType} ${leg.fromStop.name} → ${leg.toStop.name} ₹${leg.amountPaise / 100}")
+                    val walk =
+                        if (leg.legType == "WALK" && leg.walkMeters != null) " · ${leg.walkMeters}m" else ""
+                    val code = leg.routeCode?.let { " $it" } ?: ""
+                    Text(
+                        "${leg.sequence}. ${leg.legType}$code ${leg.fromStop.name} → ${leg.toStop.name}$walk ₹${leg.amountPaise / 100}",
+                    )
                 }
             }
             Button(
                 onClick = { onPayablePlan(p) },
                 enabled = p.payable,
-            ) { Text(if (p.payable) "Continue to pay" else "Not payable") }
+            ) { Text(if (p.payable) "Approve & pay ${p.amountDisplay}" else "Not payable") }
         }
     }
 }

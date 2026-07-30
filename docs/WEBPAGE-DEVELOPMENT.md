@@ -33,7 +33,7 @@ Button / form in App.tsx
 | `/ticket` | `TicketFromNav` | (uses confirm JSON; shows QR + purchase stamp) |
 | `/tickets` | `Tickets` | Tab → `GET /tickets?scope=current\|past` |
 | `/profile` | `Profile` | Load → `GET /auth/me`; Log out clears JWT only |
-| `/plan` | `PlanPage` | Plan → `POST /journeys/plan`; Pay → journey + confirm |
+| `/plan` | `PlanPage` | Deep link / **Plan Majestic→EC** → `POST /journeys/plan` (Google or internal cheapest path); **Approve & pay** → journey + confirm |
 
 ## Button cheat sheet
 
@@ -44,10 +44,14 @@ Button / form in App.tsx
 | Change From | `onFromChange` | `busContext` | `GET .../context` |
 | Tap To fare | `pay` | `createJourney`, `confirm` | `POST /journeys`, `POST /payments/confirm` |
 | Current / Past | `setTab` → `useEffect` | `tickets` | `GET /tickets?scope=` |
-| Plan default | `runDefault` | `plan` | `POST /journeys/plan` |
-| Pay cumulative | `checkout` | `createPlanJourney`, `confirm` | `POST /journeys`, `POST /payments/confirm` |
+| Plan Majestic→EC | `runDefault` | `plan` | `POST /journeys/plan` |
+| Approve & pay (plan) | `approveAndPay` | `createPlanJourney`, `confirm` | `POST /journeys`, `POST /payments/confirm` |
 | Log out | `logout` | — | — |
+
+**Multi-leg check (internal):** after import, Plan with coords Yelahanka `13.1007,77.5963` → EC `12.8452,77.6600` (or use Bruno). Expect 3–4 BUS legs; engine=`internal` when Google is down.
 
 Open login: http://127.0.0.1:5173/login  
 
-See also: [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md) (screen → Python) · [04-api-contract.md](04-api-contract.md).
+Phase 2: [GOOGLE-ROUTES-API-INTEGRATION.md](GOOGLE-ROUTES-API-INTEGRATION.md) · [LEARNING-GUIDE.md](LEARNING-GUIDE.md) §19 · [SCREEN-TO-API-FLOW.md](SCREEN-TO-API-FLOW.md).
+
+See also: [04-api-contract.md](04-api-contract.md).
